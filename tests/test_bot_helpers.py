@@ -24,8 +24,17 @@ from app.bot import (
 from app.task_intents import ContextSession, StructuredTask, TaskType, detect_task_intent
 from app.telegram_messages import command_limit
 
+TEST_ADMIN_ID = 1001
+
 
 class BotHelperTests(unittest.TestCase):
+    def setUp(self):
+        import app.bot as bot_module
+
+        # Handler tests exercise an authorized synthetic user, independent of .env.
+        self.enterContext(patch.object(bot_module, "ADMIN_IDS", [TEST_ADMIN_ID]))
+        self.enterContext(patch.object(bot_module, "CHAT_CONTEXTS", {}))
+
     def test_mask_proxy_url_hides_credentials(self):
         masked = _mask_proxy_url("http://user:secret@127.0.0.1:8080")
         self.assertEqual(masked, "http://***@127.0.0.1:8080")
@@ -227,7 +236,7 @@ https://books.toscrape.com/
         import app.bot as bot_module
 
         class FakeUser:
-            id = 956343475
+            id = TEST_ADMIN_ID
 
         class FakeChat:
             id = 456
@@ -271,7 +280,7 @@ https://books.toscrape.com/
         import app.bot as bot_module
 
         class FakeUser:
-            id = 956343475
+            id = TEST_ADMIN_ID
 
         class FakeChat:
             id = 789
@@ -323,7 +332,7 @@ https://books.toscrape.com/
         import app.bot as bot_module
 
         class FakeUser:
-            id = 956343475
+            id = TEST_ADMIN_ID
 
         class FakeChat:
             id = 790
@@ -622,7 +631,7 @@ https://books.toscrape.com/
         import app.bot as bot_module
 
         class FakeUser:
-            id = 956343475
+            id = TEST_ADMIN_ID
 
         class FakeChat:
             id = 123
@@ -673,7 +682,7 @@ https://books.toscrape.com/
         import app.bot as bot_module
 
         class FakeUser:
-            id = 956343475
+            id = TEST_ADMIN_ID
 
         class FakeChat:
             id = 124
@@ -822,7 +831,7 @@ https://books.toscrape.com/
         import app.bot as bot_module
 
         class FakeUser:
-            id = 956343475
+            id = TEST_ADMIN_ID
 
         class FakeMessage:
             from_user = FakeUser()
@@ -852,7 +861,7 @@ https://books.toscrape.com/
         import app.bot as bot_module
 
         class FakeUser:
-            id = 956343475
+            id = TEST_ADMIN_ID
 
         class FakeMessage:
             from_user = FakeUser()

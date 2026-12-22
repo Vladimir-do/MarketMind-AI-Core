@@ -10,6 +10,7 @@ if [[ ! -x "$PYTHON_BIN" ]]; then
 fi
 
 export MARKETMIND_HOME="${MARKETMIND_HOME:-$ROOT_DIR/runtime}"
+export MARKETMIND_MODE=work
 export MARKETMIND_DATA_DIR="${MARKETMIND_DATA_DIR:-$MARKETMIND_HOME}"
 export MARKETMIND_WORKSPACE_DIR="${MARKETMIND_WORKSPACE_DIR:-$MARKETMIND_HOME/projects}"
 export DATABASE_URL="${DATABASE_URL:-sqlite+aiosqlite:///$MARKETMIND_HOME/database/marketmind.db}"
@@ -29,6 +30,10 @@ run_planned() { "$ROOT_DIR/scripts/planned_marketmind_run.sh"; }
 
 run_web() {
   local port="${MARKETMIND_WEB_PORT:-8000}"
+  if ! "$PYTHON_BIN" -m app.runtime_cli backup-if-needed; then
+    echo "Не удалось создать резервную копию. Веб-интерфейс не запущен." >&2
+    return 0
+  fi
   echo "Веб-интерфейс: http://127.0.0.1:$port"
   echo "Остановка: Ctrl+C"
   "$PYTHON_BIN" -m app.main --web --host 127.0.0.1 --port "$port"

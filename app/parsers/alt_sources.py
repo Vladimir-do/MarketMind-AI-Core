@@ -5,12 +5,13 @@ alt_sources.py — Альтернативные источники данных 
 Получает данные через "чёрные ходы": кэш поисковиков, CDN, API-эндпоинты.
 """
 import re
-from urllib.parse import quote, urlparse
+from urllib.parse import quote
 
 import aiohttp
 
 from app.config import logger
 from app.parsers.mcp_sources import fetch_product_via_mcp
+from app.utils.urls import is_ozon_url, is_wildberries_url
 
 _SERVICE_PAGE_TITLES = {
     "google search",
@@ -265,11 +266,9 @@ async def fetch_from_alt_sources(url: str, query: str = "") -> dict | None:
     Пробует получить данные товара из альтернативных источников.
     Возвращает dict с данными товара или None.
     """
-    parsed = urlparse(url)
-    host = parsed.netloc.lower()
 
     # Для Ozon пробуем кэш и API
-    if "ozon.ru" in host:
+    if is_ozon_url(url):
         # 1. Пробуем внешний MCP-источник, если он явно включен.
         mcp_data = await fetch_product_via_mcp(url, marketplace="ozon")
         if mcp_data:
@@ -300,7 +299,7 @@ async def fetch_from_alt_sources(url: str, query: str = "") -> dict | None:
             return extract_product_from_cache_html(html, url)
 
     # Для WB — WB API уже надёжный, но пробуем suggestions
-    elif "wildberries.ru" in host or "wb.ru" in host:
+    elif is_wildberries_url(url):
         if query:
             items = await fetch_wb_suggestions(query)
             if items:

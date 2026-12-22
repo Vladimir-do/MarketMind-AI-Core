@@ -65,7 +65,7 @@ class L11FinalAcceptanceTests(unittest.IsolatedAsyncioTestCase):
 
         self.app = create_app()
         self.app.state.db = self.db
-        self.client = AsyncClient(transport=ASGITransport(app=self.app), base_url="http://testserver")
+        self.client = AsyncClient(transport=ASGITransport(app=self.app), base_url="http://localhost")
 
     async def asyncTearDown(self):
         await self.client.aclose()

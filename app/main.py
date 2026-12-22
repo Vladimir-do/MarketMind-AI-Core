@@ -46,7 +46,7 @@ def main():
     parser.add_argument("--ai-test", action="store_true", help="Test AI recommendation layer end-to-end with sample data")
     parser.add_argument("--web", action="store_true", help="Запустить веб-интерфейс (FastAPI)")
     parser.add_argument("--port", type=int, default=None, help="Порт для --web (по умолчанию 8000)")
-    parser.add_argument("--host", default="0.0.0.0", help="Хост для --web (по умолчанию 0.0.0.0)")
+    parser.add_argument("--host", default="127.0.0.1", help="Локальный хост для --web (127.0.0.1, localhost, ::1)")
     args = parser.parse_args()
 
     # Run Alembic migrations if requested
@@ -301,6 +301,8 @@ def main():
         raise SystemExit(deploy_cloud.main())
 
     elif args.web:
+        if args.host not in {"127.0.0.1", "localhost", "::1"}:
+            parser.error("Local Web supports only loopback hosts (127.0.0.1, localhost, ::1)")
         import uvicorn
 
         from app.web.app import create_app

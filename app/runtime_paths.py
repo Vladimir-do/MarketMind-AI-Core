@@ -104,7 +104,7 @@ async def system_status(db: Database) -> dict:
     backups = list_backups(layout.backups_dir)
     warnings = []
     if is_tmp_path(layout.home) or is_tmp_path(workspace_path) or (db_path is not None and is_tmp_path(db_path)):
-        warnings.append("Рабочие данные находятся во временном каталоге /tmp.")
+        warnings.append("Рабочие данные находятся во временном каталоге системы.")
     if disk.free < int(os.getenv("MARKETMIND_LOW_SPACE_BYTES", str(LOW_SPACE_BYTES))):
         warnings.append("Осталось мало свободного места.")
     return {

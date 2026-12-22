@@ -43,7 +43,7 @@ class ImportFileErrorStatusTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_app()
         self.app.state.db = self.db
         self.client = AsyncClient(
-            transport=ASGITransport(app=self.app, raise_app_exceptions=False), base_url="http://testserver"
+            transport=ASGITransport(app=self.app, raise_app_exceptions=False), base_url="http://localhost"
         )
 
     async def asyncTearDown(self):

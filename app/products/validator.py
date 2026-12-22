@@ -94,18 +94,27 @@ class ProductValidator:
                 severity="warning",
             ))
 
-        # url_valid
+        # url_valid: user-supplied source URLs must be absolute HTTP(S) URLs.
         if product.source_url:
             try:
-                result = urlparse(product.source_url)
-                if not all([result.scheme, result.netloc]):
-                    raise ValueError("Invalid URL")
-            except Exception:
+                url = product.source_url
+                result = urlparse(url)
+                valid = (
+                    result.scheme.lower() in {"http", "https"}
+                    and bool(result.hostname)
+                    and result.username is None
+                    and result.password is None
+                    and not any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in url)
+                )
+                _ = result.port  # Raises for malformed or out-of-range ports.
+                if not valid:
+                    raise ValueError("Invalid source URL")
+            except (ValueError, AttributeError):
                 errors.append(ValidationError(
                     product_index=idx,
                     rule="url_valid",
                     field="source_url",
-                    message=f"Invalid URL: {product.source_url}",
+                    message="Source URL must be a valid absolute HTTP(S) URL without credentials",
                     severity="error",
                 ))
 

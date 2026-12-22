@@ -22,6 +22,7 @@ from app.database import Database, PriceHistory
 from app.parsers.alt_sources import fetch_from_alt_sources
 from app.utils.error_research import research_parse_failure
 from app.utils.proxy import mask_proxy_url, proxy_is_reachable
+from app.utils.urls import is_ozon_url
 
 # ── Случайные User-Agent (реальные браузеры) ──────────────────────────────────
 USER_AGENTS = [
@@ -843,6 +844,9 @@ class OzonUpdater:
 
     async def process_url(self, url: str, product_id: int | None = None) -> dict | None:
         """Загружает и парсит одну страницу товара."""
+        if not is_ozon_url(url):
+            logger.warning("Ozon updater: недопустимый URL")
+            return None
         self._current_product_id = product_id
         decision = await self._recommend_strategy("ozon", url)
         if decision.get("skip"):
@@ -1002,22 +1006,19 @@ class OzonUpdater:
 
     async def update_all(self, callback=None) -> tuple[int, list[dict]]:
         """Обновляет цены всех товаров из БД."""
-        products = [p for p in await self.db.get_all_products() if "ozon.ru" in p.url]
+        products = [p for p in await self.db.get_all_products() if is_ozon_url(p.url)]
         logger.info(f"Обновляем {len(products)} товаров")
         updated = 0
         changes = []
 
         for i, product in enumerate(products, 1):
             logger.info(f"[{i}/{len(products)}] {product.name}")
+            failure: Exception | None = None
             try:
                 data = await self.process_url(product.url, product_id=product.id)
             except Exception as e:
-                # A single product's browser/session failure (e.g. Playwright
-                # crashed) must not abort the rest of the batch -- fall back
-                # to the existing "no data" handling below instead of
-                # letting the exception propagate out of update_all() and
-                # silently drop every remaining product in this run.
-                logger.error(f"update_all: ошибка на {product.url}: {e}")
+                # A local fetch failure is not evidence of marketplace blocking.
+                failure = e
                 data = None
 
             if data:
@@ -1033,6 +1034,10 @@ class OzonUpdater:
                 if callback:
                     icon = "✅" if data["availability"] == "in_stock" else "❌"
                     await callback(f"{icon} {data['name'][:50]}: {data['price']} ₽")
+            elif failure is not None:
+                logger.error(f"update_all: ошибка на {product.url}: {failure}")
+                if callback:
+                    await callback(f"⚠️ Ошибка при обновлении {product.name[:50]}: {type(failure).__name__}")
             else:
                 last = await self.db.get_last_price(product.id)
                 if not last or last.availability_status != "blocked":

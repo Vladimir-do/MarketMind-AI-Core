@@ -20,9 +20,8 @@ set "LOG_FILE=%MARKETMIND_HOME%\logs\marketmind.log"
 set "SCRAPE_ATTEMPTS_JSONL=%MARKETMIND_HOME%\logs\scrape_attempts.jsonl"
 set "BLOCK_PATTERNS_JSONL=%MARKETMIND_HOME%\logs\blocked_patterns.jsonl"
 
-set "MARKETMIND_MCP_ENABLED=1"
-set "MARKETMIND_MCP_COMMAND_JSON=[""%PYTHON%"",""mcp_server.py""]"
-set "MARKETMIND_MCP_TIMEOUT=30"
+rem MCP is optional; configure it explicitly via .env or environment.
+if "%MARKETMIND_WEB_PORT%"=="" set "MARKETMIND_WEB_PORT=18080"
 
 mkdir "%MARKETMIND_HOME%\database" 2>nul
 mkdir "%MARKETMIND_HOME%\projects" 2>nul
@@ -34,9 +33,13 @@ mkdir "%MARKETMIND_HOME%\logs" 2>nul
 
 echo РАБОЧИЙ РЕЖИМ. ДАННЫЕ СОХРАНЯЮТСЯ
 echo MARKETMIND_HOME=%MARKETMIND_HOME%
-echo MCP сервер: включен
-%PYTHON% -m app.runtime_cli backup-if-needed
-echo Откройте: http://127.0.0.1:18080/projects
+echo MCP сервер: опционально, настройка в .env
+"%PYTHON%" -m app.runtime_cli backup-if-needed
+if errorlevel 1 (
+  echo Не удалось создать резервную копию. Веб-интерфейс не запущен.
+  exit /b 1
+)
+echo Откройте: http://127.0.0.1:%MARKETMIND_WEB_PORT%/projects
 echo Для безопасной остановки нажмите Ctrl+C в этом окне.
 
-%PYTHON% -m uvicorn app.web.app:create_app --factory --host 127.0.0.1 --port 18080
+"%PYTHON%" -m app.main --web --host 127.0.0.1 --port "%MARKETMIND_WEB_PORT%"

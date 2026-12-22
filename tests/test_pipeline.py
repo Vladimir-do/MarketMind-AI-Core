@@ -1,5 +1,6 @@
 """Tests for the import pipeline."""
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -69,7 +70,7 @@ class ImportPipelineTests(unittest.TestCase):
     def test_pipeline_import_csv(self):
         """Test pipeline imports from CSV file."""
         csv_content = "name,source_id,price\nProduct A,123,1000\nProduct B,456,2000\n"
-        csv_path = Path("/tmp/test_import.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_import.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
 
         try:
@@ -120,7 +121,7 @@ class ImportPipelineTests(unittest.TestCase):
 Good Product,123,1000,1500,Good product description
 Expensive Product,789,60000000,70000000,Very expensive product
 """
-        csv_path = Path("/tmp/test_full_pipeline.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_full_pipeline.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
 
         try:

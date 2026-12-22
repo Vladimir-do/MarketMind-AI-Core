@@ -1,5 +1,6 @@
 """Tests for intelligence layer integration in the pipeline."""
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -29,7 +30,7 @@ class AnalysisPopulatedTests(unittest.TestCase):
 
     def test_analysis_populated_on_import_file(self):
         csv_content = "name,source_id,price\nProduct A,1,100\nProduct B,2,200\n"
-        csv_path = Path("/tmp/test_intel_file.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_intel_file.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
 
         try:
@@ -61,7 +62,7 @@ class BatchAnalysisTests(unittest.TestCase):
 
     def test_batch_analysis_populated_on_import_file(self):
         csv_content = "name,source_id,price\nProduct A,1,100\nProduct B,2,200\n"
-        csv_path = Path("/tmp/test_intel_batch.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_intel_batch.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
 
         try:
@@ -162,7 +163,7 @@ class FullPipelineTests(unittest.TestCase):
 Good Product,123,1000,1500,A detailed description of a great product,BrandX,Electronics
 Bad Product,456,500,800,Short,BRAND,other
 """
-        csv_path = Path("/tmp/test_full_intel.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_full_intel.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
 
         try:

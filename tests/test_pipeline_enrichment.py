@@ -1,5 +1,6 @@
 """Extended tests for pipeline enrichment and edge cases."""
 
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -169,7 +170,7 @@ class LimitParameterTests(unittest.TestCase):
     def test_limit_on_run_file(self):
         csv_content = "name,source_id,price\nA,1,100\nB,2,200\nC,3,300\n"
         from pathlib import Path
-        csv_path = Path("/tmp/test_limit.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_limit.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
         try:
             pipeline = ImportPipeline(limit=2)
@@ -181,7 +182,7 @@ class LimitParameterTests(unittest.TestCase):
     def test_limit_override_in_run_file(self):
         csv_content = "name,source_id,price\nA,1,100\nB,2,200\nC,3,300\n"
         from pathlib import Path
-        csv_path = Path("/tmp/test_limit_override.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_limit_override.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
         try:
             pipeline = ImportPipeline(limit=3)
@@ -193,7 +194,7 @@ class LimitParameterTests(unittest.TestCase):
     def test_limit_none_returns_all(self):
         csv_content = "name,source_id,price\nA,1,100\nB,2,200\n"
         from pathlib import Path
-        csv_path = Path("/tmp/test_limit_none.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_limit_none.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
         try:
             pipeline = ImportPipeline()
@@ -205,7 +206,7 @@ class LimitParameterTests(unittest.TestCase):
     def test_limit_larger_than_products_returns_all(self):
         csv_content = "name,source_id,price\nA,1,100\nB,2,200\n"
         from pathlib import Path
-        csv_path = Path("/tmp/test_limit_big.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_limit_big.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
         try:
             pipeline = ImportPipeline(limit=100)

@@ -72,18 +72,33 @@ def store_source_file(project_id: str, filename: str, content: bytes) -> StoredP
 
 def stored_source_file(project_id: str, relative_path: str, *, original_filename: str, sha256: str, size_bytes: int, file_format: str) -> StoredProjectFile:
     root = project_root(project_id)
+    source_dir = root / "source"
     target = root / relative_path
-    _ensure_inside(root, target)
-    if not target.exists() or not target.is_file():
+    _ensure_inside(root, source_dir)
+    _ensure_inside(source_dir, target)
+    if not target.is_file() or target.resolve().parent != source_dir.resolve():
         raise WorkspaceError("Сохранённый файл импорта не найден")
+    suffix = target.suffix.lower()
+    if suffix not in _SUPPORTED_IMPORT_SUFFIXES or suffix != Path(original_filename).suffix.lower():
+        raise WorkspaceError("Формат сохранённого файла не совпадает")
+    if suffix.removeprefix(".") != file_format:
+        raise WorkspaceError("Формат сохранённого файла не совпадает")
+    actual_size = target.stat().st_size
+    if not 0 < actual_size <= IMPORT_MAX_FILE_BYTES or actual_size != size_bytes:
+        raise WorkspaceError("Размер сохранённого файла не совпадает или недопустим")
+    with target.open("rb") as handle:
+        content = handle.read(IMPORT_MAX_FILE_BYTES + 1)
+    actual_digest = hashlib.sha256(content).hexdigest()
+    if len(content) != actual_size or actual_digest != sha256:
+        raise WorkspaceError("Сохранённый файл изменился. Создайте новый preview.")
     return StoredProjectFile(
         original_filename=Path(original_filename).name,
         stored_filename=target.name,
         relative_path=target.relative_to(root).as_posix(),
         absolute_path=target,
-        sha256=sha256,
-        size_bytes=size_bytes,
-        file_format=file_format,
+        sha256=actual_digest,
+        size_bytes=actual_size,
+        file_format=suffix.removeprefix("."),
     )
 
 

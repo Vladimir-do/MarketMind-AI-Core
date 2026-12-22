@@ -6,7 +6,9 @@ import csv
 from pathlib import Path
 from typing import Any
 
+from app import config
 from app.importers.base import DEFAULT_FIELD_MAPPING, BaseImporter
+from app.importers.file_limits import validate_file_bytes
 
 
 class CsvImporter(BaseImporter):
@@ -25,10 +27,17 @@ class CsvImporter(BaseImporter):
         return []
 
     def extract(self, source: str | Path) -> list[dict[str, Any]]:
+        validate_file_bytes(Path(source))
         rows: list[dict[str, Any]] = []
         with open(source, encoding="utf-8-sig", newline="") as fh:
             reader = csv.DictReader(fh)
+            if len(reader.fieldnames or []) > config.IMPORT_MAX_COLUMNS:
+                raise ValueError("В CSV слишком много колонок")
             for row in reader:
+                if len(rows) >= config.IMPORT_MAX_ROWS:
+                    raise ValueError("В CSV слишком много строк")
+                if any(len(str(value or "")) > config.IMPORT_MAX_CELL_CHARS for value in row.values()):
+                    raise ValueError("Слишком длинное значение в CSV")
                 rows.append(dict(row))
         return rows
 

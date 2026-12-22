@@ -40,7 +40,7 @@ class ProductDetailTests(unittest.IsolatedAsyncioTestCase):
         self.app.state.db = self.db
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
-            base_url="http://testserver",
+            base_url="http://localhost",
         )
 
     async def asyncTearDown(self):

@@ -53,7 +53,7 @@ class CompetitorAnalysisRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_app()
         self.app.state.db = self.db
         self.app.state.ai_queue = self.queue
-        self.client = AsyncClient(transport=ASGITransport(app=self.app), base_url="http://testserver")
+        self.client = AsyncClient(transport=ASGITransport(app=self.app), base_url="http://localhost")
 
     async def asyncTearDown(self):
         await self.client.aclose()

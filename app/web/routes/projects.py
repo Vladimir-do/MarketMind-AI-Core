@@ -37,6 +37,7 @@ from app.projects.service import (
 )
 from app.reports.service import ClientDeliveryReportService
 from app.web.app import templates
+from app.web.uploads import read_upload
 from app.workspace.files import WorkspaceError, project_root, store_source_file, stored_source_file
 
 if TYPE_CHECKING:
@@ -517,7 +518,7 @@ async def api_import_project_file(project_id: str, request: Request, file: Uploa
         await _project_service(request).get_project(project_id)
         body: dict[str, Any] = {}
         if file is not None:
-            content = await file.read()
+            content = await read_upload(file)
             stored = store_source_file(project_id, file.filename or "upload.csv", content)
         else:
             body = await _request_data(request)
@@ -542,7 +543,7 @@ async def api_import_project_file(project_id: str, request: Request, file: Uploa
 async def api_preview_project_import(project_id: str, request: Request, file: UploadFile = PROJECT_UPLOAD_FILE):
     try:
         await _project_service(request).get_project(project_id)
-        content = await file.read()
+        content = await read_upload(file)
         stored = store_source_file(project_id, file.filename or "upload.csv", content)
         duplicate = await _project_service(request).source_file_exists(project_id, stored.sha256)
         preview = analyze_import_file(
@@ -831,7 +832,7 @@ async def api_import_keywords(project_id: str, request: Request, file: UploadFil
         await _project_service(request).get_project(project_id)
         if file is None:
             raise HTTPException(status_code=400, detail="Загрузите CSV-файл с ключевыми словами.")
-        content = await file.read()
+        content = await read_upload(file)
         from app.keyword_sources import ManualCSVSource
         from app.products.schema import UnifiedProduct
         source = ManualCSVSource(content)

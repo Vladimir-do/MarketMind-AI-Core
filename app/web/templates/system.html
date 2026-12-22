@@ -84,11 +84,20 @@
         <div class="text-gray-600">Дата: {{ backup.created_at }}</div>
         <div class="text-gray-600">Размер: {{ backup.size_bytes }} bytes</div>
         <div class="text-gray-600 break-all">Checksum: {{ backup.checksum }}</div>
+        {% if backup.manifest_status == 'verified' %}
+        <div class="text-green-700">Манифест проверен</div>
+        {% elif backup.manifest_status == 'invalid' %}
+        <div class="text-red-700">Ошибка манифеста: восстановление запрещено</div>
+        {% else %}
+        <div class="text-yellow-700">Старая копия без манифеста: контрольная сумма не подтверждена</div>
+        {% endif %}
       </div>
+      {% if backup.manifest_status != "invalid" %}
       <form method="post" action="/system/backups/{{ backup.name }}/restore" class="flex items-center gap-2">
         <input class="border rounded px-2 py-1" name="confirmation" placeholder="ВОССТАНОВИТЬ">
         <button class="bg-red-600 text-white px-3 py-2 rounded" type="submit">Восстановить</button>
       </form>
+      {% endif %}
     </div>
     {% endfor %}
   </div>

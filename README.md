@@ -74,7 +74,8 @@ input -> intent -> planner -> skill registry -> execution -> telemetry -> recove
 | Task intent and planner | Prototype/usable | Tested, but still needs product polish |
 | Skill manifest graph and execution FSM | Prototype | Strong architecture foundation, not SaaS-ready by itself |
 | Recovery/self-healing playbooks | Usable process | Engineering workflow, not magic auto-repair |
-| SaaS/API/dashboard | Planned | Needs API, auth, billing, multi-user storage and UI |
+| Local Web UI and client workflows | Available / release candidate | FastAPI + Jinja2 + HTMX, projects, imports, approval, exports, backups |
+| Hosted multi-user SaaS | Planned | Needs authentication, billing, isolation and deployment |
 
 ## Repository Structure
 
@@ -155,29 +156,52 @@ Commercial packaging docs:
 
 ## Quick Start
 
-### 1. Configure
+### 1. Install and start the local Web UI
+
+Supported Python: 3.11 or 3.12. Run from the repository root.
+
+Linux:
 
 ```bash
-cp .env.example .env
-nano .env
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+bash start_marketmind.sh
 ```
 
-Minimum required values:
+Select the Web interface in the launcher (default `http://127.0.0.1:8000/projects`).
 
-```text
-BOT_TOKEN=<telegram bot token>
-ADMIN_IDS=<your telegram id>
+Windows (PowerShell):
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\start_marketmind.bat
 ```
 
-AI features are optional and depend on the configured provider.
+Open `http://127.0.0.1:18080/projects`. The two launchers default to
+different ports for compatibility; `MARKETMIND_WEB_PORT` overrides either.
+No Telegram token or AI key is required for the local import/edit/export flow.
+For browser-dependent marketplace parsing, separately run
+`python -m playwright install chromium` from the virtual environment.
 
-Runtime files are controlled by `MARKETMIND_DATA_DIR`. If it is not set, the
-app uses `app/data` when that directory is writable; otherwise it falls back to
-`/tmp/marketmind`. The same directory is used by default for SQLite, logs,
-reports, parser diagnostics, scrape JSONL logs and the persistent Ozon browser
-profile. Use `DATABASE_URL`, `LOG_FILE`, `REPORTS_DIR`, `PARSER_DEBUG_DIR`,
-`SCRAPE_ATTEMPTS_JSONL`, `BLOCK_PATTERNS_JSONL` or `OZON_PROFILE_DIR` only when
-you need to override one specific location.
+### 2. Configure optional integrations
+
+Copy `.env.example` to `.env` only if you need external integrations.
+Telegram polling requires `BOT_TOKEN` and your explicit `ADMIN_IDS`.
+Cloud AI providers are optional; AI suggestions require operator approval.
+
+Runtime data is separate from the repository's code: by default the launchers
+use `runtime/`; `MARKETMIND_HOME` selects a different root. Keep existing
+`MARKETMIND_HOME`, `MARKETMIND_DATA_DIR`, `MARKETMIND_WORKSPACE_DIR` and
+`DATABASE_URL` values when upgrading an existing installation. Back up
+working data first. The launchers create a SQLite backup before starting Web.
+Use `start_l1_demo.sh` or `start_l1_demo.bat` for the separate synthetic demo.
+
+Only bind to loopback; the local Web UI is not a multi-user authentication
+system. Stop other MarketMind processes before restoring a database and keep
+both the backup file and its SHA-256 manifest. The Web UI refuses restoration
+while other Web operations are active. Old backups without a manifest are
+accepted only after integrity and core-schema checks.
 
 Optional MCP product source can be enabled for protected marketplaces when a
 separate MCP server can fetch product snapshots:
@@ -193,14 +217,7 @@ The MCP tool should accept `url`, `marketplace` and `task` arguments and return
 MarketMind treats MCP as an alternative source after Ozon API blocks, not as an
 automatic publisher or approval bypass.
 
-### 2. Install
-
-```bash
-python3 -m pip install -r requirements.txt
-python3 -m playwright install chromium
-```
-
-### 3. Run
+### 3. Other CLI entrypoints
 
 ```bash
 # Telegram interface
@@ -222,7 +239,11 @@ python3 -m app.main --enrich input.xlsx --out output.xlsx --limit 50
 ### 4. Test
 
 ```bash
-python3 -m pytest tests/ -v
+python -m pip install -r requirements-dev.txt
+python -m pytest tests/ -v
+python -m ruff check .
+python -m ruff format --check .
+python project_skills/validate_skills.py
 ```
 
 Local tests are designed to avoid real Telegram polling, live marketplace credentials and production tokens. Live marketplace smoke checks should be opt-in and run only against safe targets.

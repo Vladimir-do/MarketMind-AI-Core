@@ -98,13 +98,15 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
 
         layout = runtime_layout()
         self.assertEqual(layout.home, self.home)
-        self.assertNotIn("/tmp", layout.home.as_posix())
-        status = await system_status(self.db)
+        # Isolate the platform temp-root in this test: some sandboxed Python
+        # installations use cwd as the last-resort temp directory.
+        with patch("app.runtime_paths.tempfile.gettempdir", return_value=str(self.root / "system-temp")):
+            status = await system_status(self.db)
         self.assertEqual(status["mode"]["mode"], "work")
         self.assertEqual(status["database_backend"], "sqlite")
         self.assertTrue(any(component["technology"].startswith("FastAPI") for component in status["stack"]))
         self.assertTrue(any(check["key"] == "database-backend" for check in status["readiness"]))
-        self.assertFalse([item for item in status["warnings"] if "/tmp" in item])
+        self.assertFalse([item for item in status["warnings"] if "временном каталоге" in item])
 
     async def test_backup_checksum_restore_and_protective_copy(self):
         project_id = await self._create_project("Before restore")
@@ -139,6 +141,9 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
         an in-place copy onto the live path."""
         import sqlite3
 
+        if not hasattr(os, "pread"):
+            self.skipTest("Open-inode atomic swap semantics require POSIX pread")
+
         from app.backups.service import restore_database_backup
 
         backups_dir = self.root / "atomic_backups"
@@ -147,6 +152,8 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
 
         def _make_sqlite_file(path: Path, marker: str) -> None:
             conn = sqlite3.connect(path)
+            conn.execute("CREATE TABLE products (id, url_hash, url, name, image_url, first_seen, last_check)")
+            conn.execute("CREATE TABLE price_history (id, product_id, price, availability_status, recorded_at)")
             conn.execute(f"CREATE TABLE {marker}(x)")
             conn.commit()
             conn.close()
@@ -182,7 +189,7 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("old_marker", tables)
 
         # No leftover temp file.
-        self.assertFalse((self.root / "atomic_target.db.restore_tmp").exists())
+        self.assertFalse(list(self.root.glob("atomic_target.db.*.restore_tmp")))
 
     async def test_project_archive_contains_only_selected_project_and_no_secrets(self):
         project_a = await self._create_project("Archive A")
@@ -218,7 +225,7 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
 
         app = create_app()
         app.state.db = self.db
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
             response = await client.post("/projects/does-not-exist/full-archive")
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["detail"], "Проект не найден")
@@ -241,7 +248,7 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
 
         work_app = create_app()
         work_app.state.db = self.db
-        async with AsyncClient(transport=ASGITransport(app=work_app), base_url="http://testserver") as client:
+        async with AsyncClient(transport=ASGITransport(app=work_app), base_url="http://localhost") as client:
             response = await client.get("/projects")
             self.assertIn("РАБОЧИЙ РЕЖИМ. ДАННЫЕ СОХРАНЯЮТСЯ", response.text)
 
@@ -249,7 +256,7 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
         _, database = reload_app_modules(os.environ["DATABASE_URL"])
         demo_app = create_app()
         demo_app.state.db = self.db
-        async with AsyncClient(transport=ASGITransport(app=demo_app), base_url="http://testserver") as client:
+        async with AsyncClient(transport=ASGITransport(app=demo_app), base_url="http://localhost") as client:
             response = await client.get("/projects")
             self.assertIn("ДЕМОНСТРАЦИОННЫЙ РЕЖИМ. ДАННЫЕ МОГУТ БЫТЬ УДАЛЕНЫ", response.text)
         os.environ["MARKETMIND_MODE"] = "work"

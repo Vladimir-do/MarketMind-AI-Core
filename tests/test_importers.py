@@ -204,7 +204,7 @@ class TestWebImportRoutes:
         async def request_template():
             async with AsyncClient(
                 transport=ASGITransport(app=app),
-                base_url="http://testserver",
+                base_url="http://localhost",
             ) as client:
                 return await client.get("/api/import/template/csv")
 
@@ -229,7 +229,7 @@ class TestWebImportRoutes:
         async def request_template():
             async with AsyncClient(
                 transport=ASGITransport(app=app),
-                base_url="http://testserver",
+                base_url="http://localhost",
             ) as client:
                 return await client.get("/api/import/template/xlsx")
 
@@ -249,7 +249,7 @@ class TestWebImportRoutes:
         async def request_page():
             async with AsyncClient(
                 transport=ASGITransport(app=app),
-                base_url="http://testserver",
+                base_url="http://localhost",
             ) as client:
                 return await client.get("/import")
 

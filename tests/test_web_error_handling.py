@@ -76,7 +76,7 @@ class GlobalExceptionHandlerTests(unittest.IsolatedAsyncioTestCase):
         # ASGITransport surfaces that re-raise as a Python exception unless
         # told not to, which a real client over the wire never observes.
         self.client = AsyncClient(
-            transport=ASGITransport(app=self.app, raise_app_exceptions=False), base_url="http://testserver"
+            transport=ASGITransport(app=self.app, raise_app_exceptions=False), base_url="http://localhost"
         )
 
     async def asyncTearDown(self):
@@ -131,7 +131,7 @@ class RestoreBackupOrderingTests(unittest.IsolatedAsyncioTestCase):
         # ASGITransport surfaces that re-raise as a Python exception unless
         # told not to, which a real client over the wire never observes.
         self.client = AsyncClient(
-            transport=ASGITransport(app=self.app, raise_app_exceptions=False), base_url="http://testserver"
+            transport=ASGITransport(app=self.app, raise_app_exceptions=False), base_url="http://localhost"
         )
 
     async def asyncTearDown(self):
@@ -219,6 +219,7 @@ class RestoreBackupOrderingTests(unittest.IsolatedAsyncioTestCase):
 
         restored_project = await ProjectService(self.app.state.db).get_project(project_id)
         self.assertEqual(restored_project.name, "Before restore")
+        self.assertIs(self.app.state.ai_queue._db, self.app.state.db)
 
         # The route-swapped db is now the one asyncTearDown should dispose,
         # not the original -- keep self.db pointed at the live instance so

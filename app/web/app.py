@@ -6,12 +6,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app import config
 from app.config import logger
+from app.web.local_boundary import LocalWebBoundary
 
 WEB_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = WEB_DIR / "templates"
@@ -57,8 +58,10 @@ def create_app() -> FastAPI:
         await db.init()
         app.state.db = db
         app.state.ai_queue = DatabaseApprovalQueue(db)
-        yield
-        await db._engine.dispose()
+        try:
+            yield
+        finally:
+            await app.state.db._engine.dispose()
 
     app = FastAPI(title="MarketMind AI", version="0.1.0", lifespan=lifespan)
 
@@ -81,12 +84,11 @@ def create_app() -> FastAPI:
             return Response(file_path.read_text(encoding="utf-8"), media_type=media_type)
         return Response(file_path.read_bytes(), media_type=media_type)
 
+    # Same-origin HTMX UI needs no CORS. Allow 1 MiB multipart envelope
+    # above the file limit; each uploaded file is checked separately.
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        LocalWebBoundary,
+        max_body_bytes=config.IMPORT_MAX_FILE_BYTES + 1024 * 1024,
     )
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -99,11 +101,11 @@ def create_app() -> FastAPI:
     from app.web.routes.import_ import router as import_router
     from app.web.routes.product_detail import router as product_detail_router
     from app.web.routes.products import router as products_router
+    from app.web.routes.projects import _editor_error
     from app.web.routes.projects import router as projects_router
     from app.web.routes.reports import router as reports_router
     from app.web.routes.suggestions import router as suggestions_router
     from app.web.routes.system import router as system_router
-    from app.web.routes.projects import _editor_error
 
     @app.exception_handler(Exception)
     async def handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:

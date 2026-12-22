@@ -35,7 +35,7 @@ class ClientProjectWorkflowTests(unittest.IsolatedAsyncioTestCase):
 
         self.app = create_app()
         self.app.state.db = self.db
-        self.client = AsyncClient(transport=ASGITransport(app=self.app), base_url="http://testserver")
+        self.client = AsyncClient(transport=ASGITransport(app=self.app), base_url="http://localhost")
         fake_response = AIResponse(
             text=json.dumps(
                 [
@@ -409,6 +409,23 @@ class ClientProjectWorkflowTests(unittest.IsolatedAsyncioTestCase):
             files={"file": ("fake.xlsx", b"not an xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
         )
         self.assertEqual(mismatch.status_code, 422)
+
+    async def test_upload_limits_apply_to_all_four_web_endpoints(self):
+        from app import config
+
+        project_id = await self._create_project("Upload limit")
+        content = b"name,price\n" + b"x" * 30 + b",1\n"
+        endpoints = [
+            "/api/import/file",
+            f"/api/projects/{project_id}/imports",
+            f"/api/projects/{project_id}/imports/preview",
+            f"/api/projects/{project_id}/keywords/import",
+        ]
+        with patch.object(config, "IMPORT_MAX_FILE_BYTES", 16):
+            for endpoint in endpoints:
+                response = await self.client.post(endpoint, files={"file": ("limits.csv", content, "text/csv")})
+                self.assertEqual(response.status_code, 422, (endpoint, response.text))
+                self.assertIn("слишком большой", response.text)
 
     async def test_too_large_file_is_rejected_before_import(self):
         from app.workspace import files
