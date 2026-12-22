@@ -181,6 +181,8 @@ py -3.12 -m venv .venv
 Open `http://127.0.0.1:18080/projects`. The two launchers default to
 different ports for compatibility; `MARKETMIND_WEB_PORT` overrides either.
 No Telegram token or AI key is required for the local import/edit/export flow.
+The UI uses committed local HTMX, Tailwind CSS and Chart.js assets; Node.js is
+only needed by developers regenerating assets, not by operators.
 For browser-dependent marketplace parsing, separately run
 `python -m playwright install chromium` from the virtual environment.
 
@@ -236,7 +238,15 @@ python3 -m app.main --blocks 20
 python3 -m app.main --enrich input.xlsx --out output.xlsx --limit 50
 ```
 
-### 4. Test
+### 4. Rebuild local Web assets (developers only)
+
+The Node dependency versions are pinned by `frontend/package-lock.json`.
+From the repository root, run `npm ci --prefix frontend --ignore-scripts`
+and `npm run build --prefix frontend`. Commit the regenerated vendor assets
+and metadata together, not `node_modules/`. The third-party asset licenses
+are in `app/web/static/vendor/`.
+
+### 5. Test
 
 ```bash
 python -m pip install -r requirements-dev.txt

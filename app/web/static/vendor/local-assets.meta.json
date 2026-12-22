@@ -1,0 +1,14 @@
+[
+  {
+    "filename": "tailwind.min.css",
+    "name": "tailwindcss",
+    "version": "3.4.17",
+    "sha256": "231e71861e364702f73b7f5f534f23d538c5e54022602d658e091ecc16db55ca"
+  },
+  {
+    "filename": "chart.umd.min.js",
+    "name": "chart.js",
+    "version": "4.4.4",
+    "sha256": "fed6a739f8d0f0687174de6cd14745fc0fc7809144ab113d22908a26bf0d7fea"
+  }
+]

@@ -1,0 +1,12 @@
+{
+  "name": "marketmind-local-web-assets",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build": "node build-assets.mjs"
+  },
+  "devDependencies": {
+    "chart.js": "4.4.4",
+    "tailwindcss": "3.4.17"
+  }
+}

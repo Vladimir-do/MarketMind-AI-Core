@@ -223,7 +223,7 @@
   <div class="bg-white rounded-lg shadow p-6">
     <h2 class="text-xl font-bold mb-3">История цены</h2>
     <canvas id="priceChart" height="100"></canvas>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <script src="/static/vendor/chart.umd.min.js"></script>
     <script>
     (function() {
       const prices = [{% for p in price_history %}{{ p.price if p.price is not none else 'null' }}{% if not loop.last %},{% endif %}{% endfor %}];

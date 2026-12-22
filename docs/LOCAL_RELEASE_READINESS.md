@@ -10,6 +10,8 @@ with local FastAPI/Jinja2/HTMX, SQLite, and explicit operator approval.
 - Exercise project creation, CSV/XLSX preview and mapped import, card
   editing, AI suggestion approval (offline mock first), version rollback,
   CSV/XLSX/JSON exports, HTML/CSV/JSON reports, and project archive.
+- Verify the local HTMX, generated Tailwind CSS and Chart.js assets and
+  their SHA-256 metadata; no CDN runtime JavaScript should be required.
 - Confirm the local Web listeners and Host/Origin rules. Do not bind
   directly to the LAN.
 - Stop all other MarketMind processes before restore. Verify a new

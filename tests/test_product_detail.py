@@ -66,6 +66,13 @@ class ProductDetailTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SEO-аудит карточки", resp.text)
         self.assertIn("В очередь", resp.text)
 
+    async def test_price_chart_script_is_local(self):
+        pid = await self._get_product_id("Ozon")
+        response = await self.client.get(f"/products/{pid}")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("/static/vendor/chart.umd.min.js", response.text)
+        self.assertNotIn("https://cdn.jsdelivr.net/npm/chart.js", response.text)
+
     async def test_product_detail_page_hides_placeholder_image_url(self):
         product, _changed = await self.db.save_product(
             "file://import/demo-image",

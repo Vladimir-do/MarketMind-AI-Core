@@ -71,6 +71,12 @@ def create_app() -> FastAPI:
         "htmx.min.js": (vendor_dir / "htmx.min.js", "application/javascript; charset=utf-8"),
         "htmx.LICENSE.txt": (vendor_dir / "htmx.LICENSE.txt", "text/plain; charset=utf-8"),
         "htmx.meta.json": (vendor_dir / "htmx.meta.json", "application/json; charset=utf-8"),
+        "tailwind.min.css": (vendor_dir / "tailwind.min.css", "text/css; charset=utf-8"),
+        "chart.umd.min.js": (vendor_dir / "chart.umd.min.js", "application/javascript; charset=utf-8"),
+        "tailwind.LICENSE.txt": (vendor_dir / "tailwind.LICENSE.txt", "text/plain; charset=utf-8"),
+        "chart.LICENSE.txt": (vendor_dir / "chart.LICENSE.txt", "text/plain; charset=utf-8"),
+        "chart-color.LICENSE.txt": (vendor_dir / "chart-color.LICENSE.txt", "text/plain; charset=utf-8"),
+        "local-assets.meta.json": (vendor_dir / "local-assets.meta.json", "application/json; charset=utf-8"),
     }
 
     @app.get("/static/vendor/{filename}")
