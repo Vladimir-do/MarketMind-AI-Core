@@ -33,3 +33,18 @@ with local FastAPI/Jinja2/HTMX, SQLite, and explicit operator approval.
 A draft pull request is not a merge, release tag, or assertion that live
 marketplace workflows are verified. No release without successful target
 platform checks and operator acceptance.
+
+## Final acceptance work breakdown
+
+Evidence baseline: commit `22447d258a49f2ee708daf519381a1442545512e`, CI run [51118603825](https://github.com/Vladimir-do/MarketMind-AI-Core/actions/runs/51118603825): all seven jobs succeeded, including the four OS/Python test combinations and Docker build. This is not evidence of a running container or operator acceptance.
+
+- [ ] P0: Review all historical diffs and current implementations, including overlapping PRs; record reviewed SHAs and unresolved findings. Do not equate commit messages with code review.
+- [ ] P0: Run clean-install launcher smoke tests on Windows and Linux with isolated synthetic runtime, verify startup, shutdown, restart and persistence.
+- [ ] P0: Verify backup/restore and migration from a representative previous schema, including failed restore recovery and exclusive process ownership.
+- [ ] P0: Exercise full local workflow: import, edit, competitor analysis with fixtures, content generation with mock provider, approval, rollback, export and archive.
+- [ ] P1: Extend CI with a container runtime smoke test (build alone is insufficient); verify entrypoint and local-only networking assumptions without credentials.
+- [ ] P1: Review dependency reproducibility, package contents, licenses and fresh advisory results before tagging.
+- [ ] P1: Run opt-in marketplace, AI and Telegram acceptance with operator-controlled test credentials; no automatic publishing or production data mutations.
+- [ ] P0: Record final evidence and obtain operator acceptance before merge or release tag.
+
+Keep changes on the release branch and PR in draft. Treat these items as pending until evidence is recorded; do not infer completion from historical test totals.
