@@ -38,7 +38,10 @@ def _manifest_status(path: Path, checksum: str, size: int) -> str:
     try:
         # Metadata is tiny; reject unexpectedly large or malformed manifests.
         with manifest_path.open("rb") as handle:
-            metadata = json.loads(handle.read(8193))
+            raw = handle.read(8193)
+        if len(raw) > 8192:
+            return "invalid"
+        metadata = json.loads(raw)
         if (
             metadata["version"] == 1
             and metadata["name"] == path.name
