@@ -6,6 +6,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -107,6 +108,7 @@ async def system_status(db: Database) -> dict:
         warnings.append("Рабочие данные находятся во временном каталоге системы.")
     if disk.free < int(os.getenv("MARKETMIND_LOW_SPACE_BYTES", str(LOW_SPACE_BYTES))):
         warnings.append("Осталось мало свободного места.")
+    schema_version = read_schema_version(db_path)
     return {
         "mode": runtime_banner(),
         "database_backend": database_backend(),
@@ -116,11 +118,11 @@ async def system_status(db: Database) -> dict:
         "free_space_bytes": disk.free,
         "free_space_human": human_bytes(disk.free),
         "last_backup": backups[0] if backups else None,
-        "schema_version": read_schema_version(db_path),
+        "schema_version": schema_version,
         "project_count": project_counts["total"],
         "active_project_count": project_counts["active"],
         "stack": runtime_stack(),
-        "readiness": readiness_checks(schema_version=read_schema_version(db_path)),
+        "readiness": readiness_checks(schema_version=schema_version),
         "warnings": warnings,
     }
 
@@ -129,7 +131,7 @@ def read_schema_version(db_path: Path | None) -> str:
     if db_path is None or not db_path.exists():
         return "not initialized"
     try:
-        with sqlite3.connect(db_path) as conn:
+        with closing(sqlite3.connect(db_path)) as conn:
             row = conn.execute("SELECT version_num FROM alembic_version ORDER BY version_num LIMIT 1").fetchone()
             return str(row[0]) if row else "create_all"
     except sqlite3.Error:

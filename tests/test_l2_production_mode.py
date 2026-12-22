@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 import zipfile
@@ -116,6 +117,27 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(check["key"] == "database-backend" for check in status["readiness"]))
         self.assertFalse([item for item in status["warnings"] if "временном каталоге" in item])
 
+    async def test_schema_version_read_always_closes_sqlite_handle(self):
+        from app.runtime_paths import read_schema_version
+
+        # A sqlite3.Connection context manager commits/rolls back but does not
+        # close. An open handle to a DB prevents file deletion on Windows.
+        for has_schema in (True, False):
+            path = self.root / f"schema-{has_schema}.db"
+            connection = sqlite3.connect(path)
+            try:
+                if has_schema:
+                    connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
+                    connection.execute("INSERT INTO alembic_version VALUES ('test-version')")
+                    connection.commit()
+                with patch("app.runtime_paths.sqlite3.connect", return_value=connection):
+                    self.assertEqual(read_schema_version(path), "test-version" if has_schema else "unknown")
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connection.execute("SELECT 1")
+            finally:
+                connection.close()
+            path.unlink()
+
     async def test_backup_checksum_restore_and_protective_copy(self):
         project_id = await self._create_project("Before restore")
         from app.backups.service import create_database_backup, restore_database_backup, sha256_file
@@ -147,8 +169,6 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
         consistent version (old or new), never a partially-overwritten one --
         proving the restore uses a temp-file + os.replace() swap rather than
         an in-place copy onto the live path."""
-        import sqlite3
-
         if not hasattr(os, "pread"):
             self.skipTest("Open-inode atomic swap semantics require POSIX pread")
 

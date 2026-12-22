@@ -6,6 +6,9 @@ with local FastAPI/Jinja2/HTMX, SQLite, and explicit operator approval.
 ## Release gates
 
 - Install into a clean virtual environment on both OSes. Run `pip check`.
+- Audit the freshly resolved Python and frontend requirements against public
+  advisories (CI dependency-audit). No unresolved known vulnerabilities;
+  a clean scan does not prove security. Repeat before tagging.
 - Start the work launcher with a synthetic runtime before using real data.
 - Exercise project creation, CSV/XLSX preview and mapped import, card
   editing, AI suggestion approval (offline mock first), version rollback,
