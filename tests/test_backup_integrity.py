@@ -107,3 +107,20 @@ def test_restore_never_deletes_active_wal(tmp_path):
             restore_database_backup(record["name"], confirmation="ВОССТАНОВИТЬ", db_path=database, backups_dir=backups)
         assert wal.is_file()
         assert conn.execute("SELECT id FROM products").fetchone() == (7,)
+
+
+def test_oversized_manifest_is_rejected(tmp_path):
+    from app.backups.service import BackupError, backup_record, create_database_backup, restore_database_backup
+
+    database = tmp_path / "work.db"
+    _marketmind_database(database)
+    backups = tmp_path / "backups"
+    record = create_database_backup(db_path=database, backups_dir=backups)
+    backup = Path(record["path"])
+    manifest = backup.with_suffix(".db.manifest.json")
+    manifest.write_bytes(manifest.read_bytes().ljust(8193, b" "))
+    assert backup_record(backup)["manifest_status"] == "invalid"
+    original = database.read_bytes()
+    with pytest.raises(BackupError, match="Контрольная сумма"):
+        restore_database_backup(backup.name, confirmation="ВОССТАНОВИТЬ", db_path=database, backups_dir=backups)
+    assert database.read_bytes() == original
