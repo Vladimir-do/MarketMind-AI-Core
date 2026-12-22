@@ -5,10 +5,7 @@ import aiohttp
 
 from app.config import AI_PROVIDER, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROK_API_KEY, GROQ_API_KEY, logger
 
-DEFAULT_SYSTEM_PROMPT = (
-    "Ты эксперт по анализу цен на маркетплейсах. "
-    "Отвечай кратко, по делу, на русском языке."
-)
+DEFAULT_SYSTEM_PROMPT = "Ты эксперт по анализу цен на маркетплейсах. Отвечай кратко, по делу, на русском языке."
 
 
 def ai_is_available() -> bool:
@@ -128,6 +125,7 @@ async def _ask_groq(prompt: str, *, system: str, max_tokens: int) -> str:
     if not GROQ_API_KEY:
         return ai_missing_message()
     import os
+
     proxy_url = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or None
     try:
         headers = {
@@ -185,10 +183,7 @@ async def _ask_gemini(prompt: str, *, system: str, max_tokens: int) -> str:
             },
         }
         headers["x-goog-api-key"] = GEMINI_API_KEY
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/"
-            "models/gemini-2.0-flash:generateContent"
-        )
+        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
         async with aiohttp.ClientSession(headers=headers) as session:  # noqa: SIM117
             async with session.post(
                 url,

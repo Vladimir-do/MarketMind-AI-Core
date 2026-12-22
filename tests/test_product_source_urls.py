@@ -1,4 +1,5 @@
 """User-supplied source URLs are validated without making network calls."""
+
 from app.products.schema import UnifiedProduct
 from app.products.validator import ProductValidator
 
@@ -16,9 +17,14 @@ def test_accepts_http_https_and_optional_source():
 
 def test_rejects_malformed_non_http_and_credentialed_urls_without_leaking_value():
     for url in (
-        "ftp://shop.example/item", "file:///x", "https:///missing-host",
-        "https://user:secret@shop.example/item", "https://shop.example:99999/item",
-        "https://shop.example/item with spaces", "https://[malformed/", "https://shop.example/\titem",
+        "ftp://shop.example/item",
+        "file:///x",
+        "https:///missing-host",
+        "https://user:secret@shop.example/item",
+        "https://shop.example:99999/item",
+        "https://shop.example/item with spaces",
+        "https://[malformed/",
+        "https://shop.example/\titem",
     ):
         valid, errors = ProductValidator().validate([_product(url)])
         assert not valid, url

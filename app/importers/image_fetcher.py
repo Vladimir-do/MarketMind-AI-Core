@@ -93,10 +93,14 @@ def _fetch_source(url: str) -> tuple[bytes, str] | None:
         if parsed.query:
             target += "?" + parsed.query
         with closing(connection_class(parsed.hostname, port=port, timeout=12)) as connection:
-            connection.request("GET", target, headers={
-                "User-Agent": _USER_AGENT,
-                "Accept-Language": "ru,en;q=0.9",
-            })
+            connection.request(
+                "GET",
+                target,
+                headers={
+                    "User-Agent": _USER_AGENT,
+                    "Accept-Language": "ru,en;q=0.9",
+                },
+            )
             with closing(connection.getresponse()) as response:
                 if response.status in _REDIRECT_CODES:
                     location = response.getheader("Location")

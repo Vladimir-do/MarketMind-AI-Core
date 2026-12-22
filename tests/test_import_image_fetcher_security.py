@@ -1,4 +1,5 @@
 """Offline regression tests for safe server-side product-image discovery."""
+
 from __future__ import annotations
 
 import socket
@@ -13,9 +14,14 @@ def _address(ip):
 
 def test_private_literal_and_invalid_urls_are_rejected_without_fetch():
     for url in (
-        "http://127.0.0.1/", "http://[::1]/", "http://10.0.0.1/",
-        "http://169.254.169.254/", "https://user:pass@shop.example/",
-        "https://shop.example:99999/", "https://[malformed/", "file:///x",
+        "http://127.0.0.1/",
+        "http://[::1]/",
+        "http://10.0.0.1/",
+        "http://169.254.169.254/",
+        "https://user:pass@shop.example/",
+        "https://shop.example:99999/",
+        "https://[malformed/",
+        "file:///x",
     ):
         with patch.object(image_fetcher, "_fetch_source") as fetch:
             assert image_fetcher.resolve_image_url_from_source(url) is None
@@ -24,7 +30,9 @@ def test_private_literal_and_invalid_urls_are_rejected_without_fetch():
 
 def test_mixed_dns_answers_fail_before_connecting():
     with (
-        patch.object(image_fetcher.socket, "getaddrinfo", return_value=[_address("93.184.216.34"), _address("10.0.0.1")]),
+        patch.object(
+            image_fetcher.socket, "getaddrinfo", return_value=[_address("93.184.216.34"), _address("10.0.0.1")]
+        ),
         patch.object(image_fetcher.socket, "socket") as socket_factory,
     ):
         try:
@@ -73,7 +81,10 @@ def test_relative_image_uses_final_redirect_url_without_resolving_cdn():
         ]
         image_fetcher._resolve_image_url_cached.cache_clear()
         try:
-            assert image_fetcher.resolve_image_url_from_source("https://shop.example/item") == "https://cdn.shop.example/items/photo.png"
+            assert (
+                image_fetcher.resolve_image_url_from_source("https://shop.example/item")
+                == "https://cdn.shop.example/items/photo.png"
+            )
             assert connector.call_count == 2
             resolver.assert_not_called()
         finally:

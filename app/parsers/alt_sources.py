@@ -4,6 +4,7 @@ alt_sources.py — Альтернативные источники данных 
 Используется когда основной парсинг Ozon заблокирован.
 Получает данные через "чёрные ходы": кэш поисковиков, CDN, API-эндпоинты.
 """
+
 import re
 from urllib.parse import quote
 
@@ -35,6 +36,7 @@ def _looks_like_service_page_title(title: str | None) -> bool:
 
 # ── Google Cache ─────────────────────────────────────────────────────────────
 
+
 async def fetch_via_google_cache(url: str, timeout: float = 10.0) -> str | None:
     """Получает страницу из кэша Google."""
     cache_url = f"https://webcache.googleusercontent.com/search?q=cache:{quote(url)}"
@@ -54,6 +56,7 @@ async def fetch_via_google_cache(url: str, timeout: float = 10.0) -> str | None:
 
 
 # ── Yandex Cache ─────────────────────────────────────────────────────────────
+
 
 async def fetch_via_yandex_cache(url: str, timeout: float = 10.0) -> str | None:
     """Получает страницу из кэша Яндекса."""
@@ -75,6 +78,7 @@ async def fetch_via_yandex_cache(url: str, timeout: float = 10.0) -> str | None:
 
 # ── Ozon Search Suggestions API ──────────────────────────────────────────────
 
+
 async def fetch_ozon_suggestions(query: str, timeout: float = 5.0) -> list[dict]:
     """Получает подсказки поиска Ozon — быстрый способ найти товар."""
     url = f"https://www.ozon.ru/api/serpbox/v2/search/suggest?text={quote(query)}&lang=ru"
@@ -92,6 +96,7 @@ async def fetch_ozon_suggestions(query: str, timeout: float = 5.0) -> list[dict]
 
 
 # ── Ozon Search API (мобильное API — обход антибота) ────────────────────────
+
 
 async def fetch_ozon_search_api(query: str, timeout: float = 10.0) -> list[dict]:
     """Ищет товары через мобильное API Ozon — обход антибот-защиты."""
@@ -158,13 +163,15 @@ async def fetch_ozon_search_api(query: str, timeout: float = 10.0) -> list[dict]
                     if _looks_like_service_page_title(title) and not price and not image_url:
                         continue
 
-                    results.append({
-                        "id": product_id,
-                        "name": title or f"Товар Ozon {product_id}",
-                        "price": price,
-                        "url": full_url,
-                        "image_url": image_url,
-                    })
+                    results.append(
+                        {
+                            "id": product_id,
+                            "name": title or f"Товар Ozon {product_id}",
+                            "price": price,
+                            "url": full_url,
+                            "image_url": image_url,
+                        }
+                    )
 
                 logger.info(f"Ozon mobile API: {len(results)} results for query={query!r}")
                 return results
@@ -175,6 +182,7 @@ async def fetch_ozon_search_api(query: str, timeout: float = 10.0) -> list[dict]
 
 
 # ── WB Suggestions API ──────────────────────────────────────────────────────
+
 
 async def fetch_wb_suggestions(query: str, timeout: float = 5.0) -> list[dict]:
     """Получает подсказки поиска Wildberries."""
@@ -194,6 +202,7 @@ async def fetch_wb_suggestions(query: str, timeout: float = 5.0) -> list[dict]:
 
 # ── Yandex Market Search ────────────────────────────────────────────────────
 
+
 async def fetch_yandex_market_search(query: str, timeout: float = 10.0) -> str | None:
     """Ищет товар через Yandex Market (менее защищён чем Ozon)."""
     url = f"https://market.yandex.ru/search?text={quote(query)}"
@@ -212,6 +221,7 @@ async def fetch_yandex_market_search(query: str, timeout: float = 10.0) -> str |
 
 
 # ── Извлечение данных из HTML ───────────────────────────────────────────────
+
 
 def extract_product_from_cache_html(html: str, url: str) -> dict | None:
     """Извлекает данные товара из кэшированного HTML."""
@@ -261,6 +271,7 @@ def extract_product_from_cache_html(html: str, url: str) -> dict | None:
 
 # ── Основная функция ────────────────────────────────────────────────────────
 
+
 async def fetch_from_alt_sources(url: str, query: str = "") -> dict | None:
     """
     Пробует получить данные товара из альтернативных источников.
@@ -299,18 +310,17 @@ async def fetch_from_alt_sources(url: str, query: str = "") -> dict | None:
             return extract_product_from_cache_html(html, url)
 
     # Для WB — WB API уже надёжный, но пробуем suggestions
-    elif is_wildberries_url(url):
-        if query:
-            items = await fetch_wb_suggestions(query)
-            if items:
-                item = items[0]
-                return {
-                    "url": f"https://www.wildberries.ru/catalog/{item.get('id')}/detail.aspx",
-                    "name": item.get("name"),
-                    "price": item.get("sizes", [{}])[0].get("price", {}).get("product") if item.get("sizes") else None,
-                    "availability": "in_stock",
-                    "brand": item.get("brand"),
-                    "image_url": None,
-                }
+    elif is_wildberries_url(url) and query:
+        items = await fetch_wb_suggestions(query)
+        if items:
+            item = items[0]
+            return {
+                "url": f"https://www.wildberries.ru/catalog/{item.get('id')}/detail.aspx",
+                "name": item.get("name"),
+                "price": item.get("sizes", [{}])[0].get("price", {}).get("product") if item.get("sizes") else None,
+                "availability": "in_stock",
+                "brand": item.get("brand"),
+                "image_url": None,
+            }
 
     return None

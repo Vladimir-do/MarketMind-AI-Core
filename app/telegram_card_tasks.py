@@ -48,9 +48,11 @@ def build_card_task_from_url(url: str) -> str:
     title = re.sub(r"[-_]+", " ", slug).strip()
     title = re.sub(r"\s+", " ", title)
     title = title[:1].upper() + title[1:] if title else NEW_PRODUCT
-    return "\n".join([
-        f"{PRODUCT_LABEL}: {title}",
-        NO_BRAND,
-        f"{SOURCE_LABEL}: {url}",
-        URL_RECOVERY_NOTE,
-    ])
+    return "\n".join(
+        [
+            f"{PRODUCT_LABEL}: {title}",
+            NO_BRAND,
+            f"{SOURCE_LABEL}: {url}",
+            URL_RECOVERY_NOTE,
+        ]
+    )

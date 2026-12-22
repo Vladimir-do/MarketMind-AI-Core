@@ -73,7 +73,9 @@ def build_ozon_card_draft(task: str) -> OzonCardDraft:
     attributes = _extract_attributes(text)
     keywords = _build_keywords(title, category, attributes, brand)
     selling_points = _build_selling_points(title)
-    description = _build_description(text, title, brand=brand, category=category, attributes=attributes, selling_points=selling_points)
+    description = _build_description(
+        text, title, brand=brand, category=category, attributes=attributes, selling_points=selling_points
+    )
 
     draft = OzonCardDraft(
         offer_id=_build_offer_id(title),
@@ -108,20 +110,23 @@ def finalize_ozon_card_draft(draft: OzonCardDraft) -> OzonCardDraft:
         brand=draft.brand,
         limit=30,
     )
-    draft.selling_points = [
-        _normalize_b6_notation(_remove_service_noise(point))
-        for point in draft.selling_points
-    ]
+    draft.selling_points = [_normalize_b6_notation(_remove_service_noise(point)) for point in draft.selling_points]
     draft.selling_points = [point for point in draft.selling_points if point]
     draft.attributes = {
-        _normalize_b6_notation(_clean(key)).capitalize()[:80]: _normalize_b6_notation(_remove_service_noise(_clean(value)))[:300]
+        _normalize_b6_notation(_clean(key)).capitalize()[:80]: _normalize_b6_notation(
+            _remove_service_noise(_clean(value))
+        )[:300]
         for key, value in draft.attributes.items()
         if _clean(key) and _clean(value)
     }
     if draft.category_hint:
         draft.category_hint = _map_to_ozon_category_path(draft.category_hint)
-        draft.category_hint = _specialize_category_path(f"{draft.source_text} {draft.name}", draft.name, draft.category_hint)
-    draft.old_price = draft.old_price if not draft.price or not draft.old_price or draft.old_price > draft.price else None
+        draft.category_hint = _specialize_category_path(
+            f"{draft.source_text} {draft.name}", draft.name, draft.category_hint
+        )
+    draft.old_price = (
+        draft.old_price if not draft.price or not draft.old_price or draft.old_price > draft.price else None
+    )
     if draft.old_price is None and draft.price:
         draft.old_price = round(draft.price * 1.25)
     return draft
@@ -140,8 +145,13 @@ def build_ozon_card_quality_report(draft: OzonCardDraft) -> OzonCardQualityRepor
         warnings.append("В описании есть рискованные обещания")
     if not draft.images:
         warnings.append("Нет фото товара")
-    if draft.category_hint and "витамин" in draft.category_hint.lower() and not any(
-        token in (draft.description or "").lower() for token in ("состав", "дозировка", "форма выпуска", "капсул", "таблет")
+    if (
+        draft.category_hint
+        and "витамин" in draft.category_hint.lower()
+        and not any(
+            token in (draft.description or "").lower()
+            for token in ("состав", "дозировка", "форма выпуска", "капсул", "таблет")
+        )
     ):
         warnings.append("Для БАДов стоит явно указать состав, дозировку и форму выпуска")
 
@@ -246,10 +256,7 @@ def build_ozon_import_payload(draft: OzonCardDraft) -> dict:
         "height": draft.height_mm,
         "depth": draft.depth_mm,
         "dimension_unit": "mm",
-        "attributes": [
-            {"name": key, "value": value}
-            for key, value in sorted(draft.attributes.items())
-        ],
+        "attributes": [{"name": key, "value": value} for key, value in sorted(draft.attributes.items())],
     }
     return {
         "endpoint_note": "Черновик под Ozon Seller API. Перед отправкой нужны category_id/type_id и обязательные attribute_id из Ozon.",
@@ -387,7 +394,9 @@ def export_ozon_cards_batch_xlsx(items: list[OzonCardBatchItem]) -> io.BytesIO:
     ws_summary["A1"] = "Пакет карточек Ozon"
     ws_summary["A1"].font = Font(size=16, bold=True, color="1F2937")
     ws_summary["A2"] = f"Сгенерировано: {datetime.now().strftime('%d.%m.%Y %H:%M')}"
-    ws_summary["A3"] = f"Всего: {counts['total']} | готово к проверке: {counts['ready']} | нужна доработка: {counts['needs_review']} | ошибки: {counts['error']}"
+    ws_summary["A3"] = (
+        f"Всего: {counts['total']} | готово к проверке: {counts['ready']} | нужна доработка: {counts['needs_review']} | ошибки: {counts['error']}"
+    )
     ws_summary["A5"] = "Как работать с файлом"
     ws_summary["A5"].font = Font(bold=True)
     ws_summary["A6"] = "1. Начните с листа «Карточки» и отфильтруйте статус «Нужна доработка»."
@@ -398,9 +407,27 @@ def export_ozon_cards_batch_xlsx(items: list[OzonCardBatchItem]) -> io.BytesIO:
         ws_summary.column_dimensions[get_column_letter(col)].width = width
 
     card_headers = [
-        "№", "Статус", "Что проверить", "Артикул", "Название", "Категория", "Бренд",
-        "Цена", "Старая цена", "НДС", "Вес, г", "Ширина, мм", "Высота, мм", "Глубина, мм",
-        "Фото", "Ключевые слова", "Описание", "Конкуренты", "AI-заметки", "Источник", "Ошибка",
+        "№",
+        "Статус",
+        "Что проверить",
+        "Артикул",
+        "Название",
+        "Категория",
+        "Бренд",
+        "Цена",
+        "Старая цена",
+        "НДС",
+        "Вес, г",
+        "Ширина, мм",
+        "Высота, мм",
+        "Глубина, мм",
+        "Фото",
+        "Ключевые слова",
+        "Описание",
+        "Конкуренты",
+        "AI-заметки",
+        "Источник",
+        "Ошибка",
     ]
     _write_header_row(ws_cards, card_headers)
     for idx, item in enumerate(items, 1):
@@ -618,7 +645,9 @@ def _extract_key_features(text: str) -> list[str]:
     low = text.lower()
 
     # Connector types (for electronics)
-    connector_match = re.search(r"(usb[- ]?[a-c]|lightning|type[- ]?c|micro[- ]?usb|hdmi|displayport|jack|3\.5|6\.3)", low)
+    connector_match = re.search(
+        r"(usb[- ]?[a-c]|lightning|type[- ]?c|micro[- ]?usb|hdmi|displayport|jack|3\.5|6\.3)", low
+    )
     if connector_match:
         features.append(connector_match.group(1).upper().replace(" ", "-"))
 
@@ -673,13 +702,19 @@ def _build_description(
     if explicit:
         base = _remove_service_noise(_normalize_b6_notation(explicit))
         if len(base) < 80:
-            base = _build_marketing_description(title, brand=brand, category=category, attributes=attributes, selling_points=selling_points)
+            base = _build_marketing_description(
+                title, brand=brand, category=category, attributes=attributes, selling_points=selling_points
+            )
         return _remove_service_noise(base)[:4000]
     else:
-        base = _build_marketing_description(title, brand=brand, category=category, attributes=attributes, selling_points=selling_points)
+        base = _build_marketing_description(
+            title, brand=brand, category=category, attributes=attributes, selling_points=selling_points
+        )
 
     if len(base) < 80:
-        base = _build_marketing_description(title, brand=brand, category=category, attributes=attributes, selling_points=selling_points)
+        base = _build_marketing_description(
+            title, brand=brand, category=category, attributes=attributes, selling_points=selling_points
+        )
     return base[:4000]
 
 
@@ -704,11 +739,19 @@ def _build_marketing_description(
     category_low = (category or "").lower()
 
     # Detect product category for tailored content
-    is_supplement = any(t in category_low or t in product.lower() for t in ("витамин", "бад", "магни", "капсул", "таблет"))
+    is_supplement = any(
+        t in category_low or t in product.lower() for t in ("витамин", "бад", "магни", "капсул", "таблет")
+    )
     is_book = any(t in category_low or t in product.lower() for t in ("книга", "книж", "roman", "учебник"))
-    is_electronics = any(t in category_low or t in product.lower() for t in ("кабел", "наушник", "зарядн", "чехол", "держател"))
-    is_clothing = any(t in category_low or t in product.lower() for t in ("футбол", "рубашк", "джинс", "курт", "штан", "брюк"))
-    is_food = any(t in category_low or t in product.lower() for t in ("чай", "кофе", "сок", "шоколад", "конфет", "печенье"))
+    is_electronics = any(
+        t in category_low or t in product.lower() for t in ("кабел", "наушник", "зарядн", "чехол", "держател")
+    )
+    is_clothing = any(
+        t in category_low or t in product.lower() for t in ("футбол", "рубашк", "джинс", "курт", "штан", "брюк")
+    )
+    is_food = any(
+        t in category_low or t in product.lower() for t in ("чай", "кофе", "сок", "шоколад", "конфет", "печенье")
+    )
     is_home = any(t in category_low or t in product.lower() for t in ("коврик", "кресл", "лампа", "мебел", "йог"))
     is_sports = any(t in category_low or t in product.lower() for t in ("спорт", "фитнес", "йог", "тренаж", "мяч"))
 
@@ -768,9 +811,24 @@ def _build_marketing_description(
 
     # Build specs section — facts from attributes
     specs = []
-    important_keys = ["Объём", "Вес", "Размер", "Цвет", "Материал", "Язык", "Страниц",
-                      "Количество", "Форма", "Дозировка", "Состав", "Комплектация",
-                      "Тип разъёма", "Длина", "Мощность", "Плотность"]
+    important_keys = [
+        "Объём",
+        "Вес",
+        "Размер",
+        "Цвет",
+        "Материал",
+        "Язык",
+        "Страниц",
+        "Количество",
+        "Форма",
+        "Дозировка",
+        "Состав",
+        "Комплектация",
+        "Тип разъёма",
+        "Длина",
+        "Мощность",
+        "Плотность",
+    ]
     for key in important_keys:
         val = attributes.get(key)
         if val and val != "нужно заполнить":
@@ -856,7 +914,18 @@ def _extract_attributes(text: str) -> dict[str, str]:
             continue
         key = match.group(1).strip().capitalize()
         value = match.group(2).strip()
-        if key.lower() in {"цена", "стоимость", "название", "товар", "описание", "бренд", "категория", "задача", "источник", "старая цена"}:
+        if key.lower() in {
+            "цена",
+            "стоимость",
+            "название",
+            "товар",
+            "описание",
+            "бренд",
+            "категория",
+            "задача",
+            "источник",
+            "старая цена",
+        }:
             continue
         attributes[key] = value
 
@@ -994,10 +1063,37 @@ def _specialize_category_path(text: str, title: str, category: str | None) -> st
 
 def _build_offer_id(title: str) -> str:
     translit = {
-        "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e", "ж": "zh", "з": "z",
-        "и": "i", "й": "y", "к": "k", "л": "l", "м": "m", "н": "n", "о": "o", "п": "p", "р": "r",
-        "с": "s", "т": "t", "у": "u", "ф": "f", "х": "h", "ц": "c", "ч": "ch", "ш": "sh",
-        "щ": "sch", "ы": "y", "э": "e", "ю": "yu", "я": "ya",
+        "а": "a",
+        "б": "b",
+        "в": "v",
+        "г": "g",
+        "д": "d",
+        "е": "e",
+        "ё": "e",
+        "ж": "zh",
+        "з": "z",
+        "и": "i",
+        "й": "y",
+        "к": "k",
+        "л": "l",
+        "м": "m",
+        "н": "n",
+        "о": "o",
+        "п": "p",
+        "р": "r",
+        "с": "s",
+        "т": "t",
+        "у": "u",
+        "ф": "f",
+        "х": "h",
+        "ц": "c",
+        "ч": "ch",
+        "ш": "sh",
+        "щ": "sch",
+        "ы": "y",
+        "э": "e",
+        "ю": "yu",
+        "я": "ya",
     }
     raw = "".join(translit.get(ch, ch) for ch in title.lower())
     slug = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")[:32] or "product"
@@ -1079,7 +1175,7 @@ def _extract_json_object(text: str) -> dict | None:
     if start == -1 or end == -1 or end <= start:
         return None
     try:
-        data = json.loads(raw[start:end + 1])
+        data = json.loads(raw[start : end + 1])
     except Exception as e:
         logger.warning(f"AI card JSON parse failed: {e}")
         return None
@@ -1320,8 +1416,20 @@ def _compact_competitors(competitors: list[dict]) -> list[dict]:
 
 
 _COMPETITOR_STOP_WORDS = {
-    "для", "или", "без", "при", "под", "над", "товар", "шт", "набор",
-    "ozon", "wb", "wildberries", "черный", "белый",
+    "для",
+    "или",
+    "без",
+    "при",
+    "под",
+    "над",
+    "товар",
+    "шт",
+    "набор",
+    "ozon",
+    "wb",
+    "wildberries",
+    "черный",
+    "белый",
 }
 
 
@@ -1374,13 +1482,60 @@ def _filter_relevant_competitors(competitors: list[dict], draft: OzonCardDraft) 
 
 
 TECH_SEO_TERMS = {
-    "https", "http", "www", "webp", "images", "image", "img", "jpg", "jpeg", "png",
-    "catalog", "wildberries", "ozon", "basket", "vol", "ru", "product", "api",
-    "создать", "создай", "сделать", "сделай", "карточку", "карточка", "товара",
-    "максимально", "привлекательную", "привлекательный", "сильным", "сильный",
-    "выгодами", "выгоды", "понятным", "описанием", "описание", "задача",
+    "https",
+    "http",
+    "www",
+    "webp",
+    "images",
+    "image",
+    "img",
+    "jpg",
+    "jpeg",
+    "png",
+    "catalog",
+    "wildberries",
+    "ozon",
+    "basket",
+    "vol",
+    "ru",
+    "product",
+    "api",
+    "создать",
+    "создай",
+    "сделать",
+    "сделай",
+    "карточку",
+    "карточка",
+    "товара",
+    "максимально",
+    "привлекательную",
+    "привлекательный",
+    "сильным",
+    "сильный",
+    "выгодами",
+    "выгоды",
+    "понятным",
+    "описанием",
+    "описание",
+    "задача",
 }
-RU_STOP_WORDS = {"для", "или", "без", "это", "под", "при", "товар", "цена", "руб", "за", "как", "что", "его", "нее", "она"}
+RU_STOP_WORDS = {
+    "для",
+    "или",
+    "без",
+    "это",
+    "под",
+    "при",
+    "товар",
+    "цена",
+    "руб",
+    "за",
+    "как",
+    "что",
+    "его",
+    "нее",
+    "она",
+}
 
 
 def _remove_service_noise(text: str) -> str:
@@ -1496,7 +1651,10 @@ def _build_selling_points(title: str) -> list[str]:
             "Плотность и амортизация — комфорт для суставов",
         ]
     # Clothing
-    elif any(t in low for t in ("футбол", "рубашк", "блуз", "джинс", "брюки", "штаны", "курт", "плащ", "пальто", "платье", "юбка")):
+    elif any(
+        t in low
+        for t in ("футбол", "рубашк", "блуз", "джинс", "брюки", "штаны", "курт", "плащ", "пальто", "платье", "юбка")
+    ):
         points = [
             "Состав ткани и рекомендации по уходу — стирайте и гладьте правильно",
             "Размерная сетка — сверьте свои мерки перед заказом",
@@ -1562,8 +1720,14 @@ def _map_to_ozon_category_path(category: str) -> str:
 def _category_keyword_whitelist(category: str | None) -> list[str]:
     low = (category or "").lower()
     rules: list[tuple[tuple[str, ...], list[str]]] = [
-        (("книга", "книж", "литература", "чтение", "автор", "издатель"), ["книга", "автор", "издатель", "чтение", "литература", "саморазвитие"]),
-        (("витамин", "бад", "магни", "капсул", "таблет", "минерал"), ["магни", "цитрат", "витамин", "капсул", "таблет", "минерал", "бад"]),
+        (
+            ("книга", "книж", "литература", "чтение", "автор", "издатель"),
+            ["книга", "автор", "издатель", "чтение", "литература", "саморазвитие"],
+        ),
+        (
+            ("витамин", "бад", "магни", "капсул", "таблет", "минерал"),
+            ["магни", "цитрат", "витамин", "капсул", "таблет", "минерал", "бад"],
+        ),
         (("коврик", "йога", "фитнес"), ["коврик", "йог", "фитнес", "нескольз", "толщин", "упражнен"]),
         (("кабел", "смартфон", "аксессуар"), ["кабел", "заряд", "usb", "type", "lightning", "micro", "разъем"]),
         (("мебел", "кресл"), ["кресл", "эргоном", "офис", "обивк", "подлокот", "спинк"]),

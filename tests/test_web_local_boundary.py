@@ -35,17 +35,20 @@ async def test_bad_host(host):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("headers", [
-    {"Origin": "https://evil.test"},
-    {"Origin": "null"},
-    {"Origin": "http://localhost:9000"},
-    {"Origin": "https://localhost"},
-    {"Origin": "http://127.0.0.1"},
-    {"Referer": "https://evil.test/page"},
-    {"Sec-Fetch-Site": "cross-site"},
-    {"Sec-Fetch-Site": "same-site"},
-    {"Sec-Fetch-Site": "none"},
-])
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Origin": "https://evil.test"},
+        {"Origin": "null"},
+        {"Origin": "http://localhost:9000"},
+        {"Origin": "https://localhost"},
+        {"Origin": "http://127.0.0.1"},
+        {"Referer": "https://evil.test/page"},
+        {"Sec-Fetch-Site": "cross-site"},
+        {"Sec-Fetch-Site": "same-site"},
+        {"Sec-Fetch-Site": "none"},
+    ],
+)
 async def test_foreign_request_rejected_before_mutation(headers):
     app = _app()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
@@ -60,7 +63,9 @@ async def test_foreign_request_rejected_before_mutation(headers):
 async def test_same_origin_and_cli_supported(base_url):
     app = _app()
     async with AsyncClient(transport=ASGITransport(app=app), base_url=base_url) as client:
-        response = await client.post("/change", headers={"Origin": base_url, "Sec-Fetch-Site": "same-origin"}, content=b"test")
+        response = await client.post(
+            "/change", headers={"Origin": base_url, "Sec-Fetch-Site": "same-origin"}, content=b"test"
+        )
         assert response.status_code == 200
         assert response.json() == {"body": "test"}
         assert response.headers["X-Frame-Options"] == "DENY"
@@ -73,7 +78,9 @@ async def test_same_origin_and_cli_supported(base_url):
 async def test_preflight_not_authorized_and_duplicate_hosts_rejected():
     app = _app()
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
-        response = await client.options("/change", headers={"Origin": "https://evil.test", "Access-Control-Request-Method": "POST"})
+        response = await client.options(
+            "/change", headers={"Origin": "https://evil.test", "Access-Control-Request-Method": "POST"}
+        )
         assert response.status_code == 403
         assert "access-control-allow-origin" not in response.headers
         response = await client.post("/change", headers=[("Host", "localhost"), ("Host", "evil.test")], content=b"x")

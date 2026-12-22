@@ -1,4 +1,5 @@
 """Local backups must not overwrite each other or install corrupt databases."""
+
 import sqlite3
 from contextlib import closing
 from pathlib import Path

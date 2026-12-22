@@ -27,8 +27,12 @@ def test_stored_file_revalidation(monkeypatch, tmp_path):
     stored = files.store_source_file("project", "test.csv", b"name,price\nA,1\n")
 
     def reopen(**overrides):
-        args = {"original_filename": stored.original_filename, "sha256": stored.sha256,
-                "size_bytes": stored.size_bytes, "file_format": stored.file_format}
+        args = {
+            "original_filename": stored.original_filename,
+            "sha256": stored.sha256,
+            "size_bytes": stored.size_bytes,
+            "file_format": stored.file_format,
+        }
         args.update(overrides)
         return files.stored_source_file("project", stored.relative_path, **args)
 
@@ -46,8 +50,9 @@ def test_stored_file_revalidation(monkeypatch, tmp_path):
     export = files.project_root("project") / "export.csv"
     export.write_bytes(b"x")
     with pytest.raises(files.WorkspaceError):
-        files.stored_source_file("project", "export.csv", original_filename="export.csv",
-                                 sha256="0" * 64, size_bytes=1, file_format="csv")
+        files.stored_source_file(
+            "project", "export.csv", original_filename="export.csv", sha256="0" * 64, size_bytes=1, file_format="csv"
+        )
 
 
 def test_zip_expansion_limit_applies_to_legacy_excel(monkeypatch, tmp_path):

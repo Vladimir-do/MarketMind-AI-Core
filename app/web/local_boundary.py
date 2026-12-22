@@ -72,7 +72,9 @@ class LocalWebBoundary:
             or (fetch_sites and fetch_sites not in (["same-origin"], ["none"]))
             or (fetch_sites == ["none"] and scope["method"] not in _SAFE_METHODS)
         ):
-            await JSONResponse({"detail": "Запрос из другого источника запрещён"}, status_code=403)(scope, receive, send)
+            await JSONResponse({"detail": "Запрос из другого источника запрещён"}, status_code=403)(
+                scope, receive, send
+            )
             return
 
         async def secured_send(message):
@@ -89,7 +91,9 @@ class LocalWebBoundary:
                     raise ValueError
                 length = int(lengths[0])
             except ValueError:
-                await JSONResponse({"detail": "Некорректный Content-Length"}, status_code=400)(scope, receive, secured_send)
+                await JSONResponse({"detail": "Некорректный Content-Length"}, status_code=400)(
+                    scope, receive, secured_send
+                )
                 return
             if length > self.max_body_bytes:
                 await JSONResponse({"detail": "Слишком большой запрос"}, status_code=413)(scope, receive, secured_send)
@@ -110,7 +114,9 @@ class LocalWebBoundary:
                 chunk = message.get("body", b"")
                 size += len(chunk)
                 if size > self.max_body_bytes:
-                    await JSONResponse({"detail": "Слишком большой запрос"}, status_code=413)(scope, receive, secured_send)
+                    await JSONResponse({"detail": "Слишком большой запрос"}, status_code=413)(
+                        scope, receive, secured_send
+                    )
                     return
                 body.write(chunk)
                 if not message.get("more_body", False):
