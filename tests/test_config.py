@@ -215,6 +215,21 @@ class RuntimePathConfigTests(unittest.TestCase):
         ):
             self.assertEqual(config._runtime_data_dir(), Path(tmp))
 
+    def test_blank_log_file_uses_runtime_logs(self):
+        import importlib
+
+        import app.config as config
+
+        try:
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                patch.dict("os.environ", {"MARKETMIND_HOME": tmp, "MARKETMIND_DATA_DIR": "", "LOG_FILE": ""}),
+            ):
+                reloaded = importlib.reload(config)
+                self.assertEqual(Path(reloaded.LOG_FILE), Path(tmp) / "logs" / "parser.log")
+        finally:
+            importlib.reload(config)
+
     def test_legacy_data_dir_overrides_marketmind_home(self):
         import app.config as config
 

@@ -5,21 +5,16 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 PYTHON_BIN="${MARKETMIND_PYTHON_BIN:-$ROOT_DIR/.venv/bin/python}"
-if [[ ! -x "$PYTHON_BIN" ]]; then
+if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
   PYTHON_BIN="python3"
 fi
 
-export MARKETMIND_HOME="${MARKETMIND_HOME:-$ROOT_DIR/runtime}"
+# Let app.config resolve .env, environment overrides and one runtime root.
 export MARKETMIND_MODE=work
-export MARKETMIND_DATA_DIR="${MARKETMIND_DATA_DIR:-$MARKETMIND_HOME}"
-export MARKETMIND_WORKSPACE_DIR="${MARKETMIND_WORKSPACE_DIR:-$MARKETMIND_HOME/projects}"
-export DATABASE_URL="${DATABASE_URL:-sqlite+aiosqlite:///$MARKETMIND_HOME/database/marketmind.db}"
-export LOG_FILE="${LOG_FILE:-$MARKETMIND_HOME/logs/marketmind.log}"
-export SCRAPE_ATTEMPTS_JSONL="${SCRAPE_ATTEMPTS_JSONL:-$MARKETMIND_HOME/logs/scrape_attempts.jsonl}"
-export BLOCK_PATTERNS_JSONL="${BLOCK_PATTERNS_JSONL:-$MARKETMIND_HOME/logs/blocked_patterns.jsonl}"
 export OZON_SKIP_BROWSER_AFTER_API_BLOCK="${OZON_SKIP_BROWSER_AFTER_API_BLOCK:-1}"
 
-mkdir -p "$MARKETMIND_HOME"/{database,projects,uploads,exports,reports,backups,logs}
+RUNTIME_DIR="$("$PYTHON_BIN" -c 'from app.config import RUNTIME_DATA_DIR; print(RUNTIME_DATA_DIR)')"
+"$PYTHON_BIN" -m app.runtime_cli init
 
 pause() {
   echo
@@ -50,14 +45,13 @@ run_blocks() { "$PYTHON_BIN" -m app.main --blocks "${MARKETMIND_BLOCKS_LIMIT:-20
 run_ozon_login() { "$PYTHON_BIN" -m app.main --ozon-login; }
 
 while true; do
-  clear
+  if [[ -t 1 && -n "${TERM:-}" ]]; then clear; fi
   cat <<MENU
 MarketMind AI Launcher
 
 Проект: $ROOT_DIR
 Python: $PYTHON_BIN
-Runtime: $MARKETMIND_HOME
-Database: $DATABASE_URL
+Runtime: $RUNTIME_DIR
 
 1. Плановый запуск: обновление + отчёт + диагностика
 2. Открыть веб-интерфейс
@@ -67,7 +61,7 @@ Database: $DATABASE_URL
 6. Запустить Telegram-бота
 0. Выход
 MENU
-  read -r -p "Выбери пункт: " choice
+  read -r -p "Выбери пункт: " choice || exit 0
   echo
   case "$choice" in
     1) run_planned; pause ;;

@@ -191,12 +191,17 @@ For browser-dependent marketplace parsing, separately run
 Copy `.env.example` to `.env` only if you need external integrations.
 Telegram polling requires `BOT_TOKEN` and your explicit `ADMIN_IDS`.
 Cloud AI providers are optional; AI suggestions require operator approval.
+For Claude, set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and optionally
+`ANTHROPIC_MODEL`; both AI paths default to `claude-haiku-4-5-20251001`.
 
 Runtime data is separate from the repository's code: by default the launchers
-use `runtime/`; `MARKETMIND_HOME` selects a different root. Keep existing
-`MARKETMIND_HOME`, `MARKETMIND_DATA_DIR`, `MARKETMIND_WORKSPACE_DIR` and
-`DATABASE_URL` values when upgrading an existing installation. Back up
-working data first. The launchers create a SQLite backup before starting Web.
+use `runtime/`; `MARKETMIND_HOME` selects a different root, with a nonempty
+legacy `MARKETMIND_DATA_DIR` taking precedence. The launchers now use the same
+runtime resolution as direct Python startup, including `.env` values. Before
+upgrading, back up working data and check the actual existing database path:
+older launcher versions could ignore settings in `.env`, so explicitly point
+`MARKETMIND_DATA_DIR` (or `MARKETMIND_HOME`) and `DATABASE_URL` to your existing
+installation if necessary. No data are automatically moved. The launchers create a SQLite backup before starting Web.
 Use `start_l1_demo.sh` or `start_l1_demo.bat` for the separate synthetic demo.
 
 Only bind to loopback; the local Web UI is not a multi-user authentication
@@ -260,25 +265,10 @@ Local tests are designed to avoid real Telegram polling, live marketplace creden
 
 ## Dependencies
 
-```
-aiogram==3.4.1              # Telegram bot
-sqlalchemy==2.0.28          # ORM database
-aiosqlite==0.19.0           # Async SQLite driver
-aiohttp==3.9.3              # HTTP client
-aiohttp-socks==0.8.4        # SOCKS proxy for aiohttp
-beautifulsoup4==4.12.3      # HTML parsing
-httpx>=0.27.0               # HTTP client (for AI API)
-lxml==5.1.0                 # Fast HTML parser
-python-dotenv==1.0.1        # .env loading
-tenacity==8.2.3             # Retry mechanism
-certifi>=2024.2.2           # SSL certificates
-playwright==1.42.0          # Browser automation
-anthropic>=0.25.0           # Claude API
-openpyxl>=3.1.0             # Excel export
-pandas>=2.0.0               # Data processing
-PyYAML>=6.0.0               # YAML card profiles
-fake-useragent>=2.2.0       # Random User-Agent
-```
+The maintained direct dependency versions and ranges are in [requirements.txt](requirements.txt).
+Development and CI requirements are in [requirements-dev.txt](requirements-dev.txt).
+Install from these files rather than duplicating versions in documentation.
+
 
 ## Main Telegram Workflows
 
@@ -338,7 +328,7 @@ Avoid this:
 
 ## Production Roadmap
 
-- FastAPI/API layer.
+- Further local Web/API workflow polish.
 - Multi-user auth and roles.
 - Postgres + migrations.
 - Queue/scheduler for batch jobs.

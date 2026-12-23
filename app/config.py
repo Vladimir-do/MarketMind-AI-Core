@@ -68,7 +68,6 @@ def _runtime_data_dir() -> Path:
     1. MARKETMIND_DATA_DIR (legacy explicit override)
     2. MARKETMIND_HOME (preferred public setting)
     3. <project>/runtime
-    4. system temporary directory as a last-resort fallback
 
     MARKETMIND_HOME points to the runtime directory itself, not to its parent.
     """
@@ -229,7 +228,7 @@ RESEARCH_ON_PARSE_FAILURE: bool = os.getenv("RESEARCH_ON_PARSE_FAILURE", "").str
 # @skills: config-env-loader, logging-rotating-file
 # ── Логирование ───────────────────────────────────────────────────────────────
 LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
-LOG_FILE: str = os.getenv("LOG_FILE", str(RUNTIME_DATA_DIR / "logs" / "parser.log"))
+LOG_FILE: str = str(_path_from_env("LOG_FILE", RUNTIME_DATA_DIR / "logs" / "parser.log"))
 
 
 def setup_logger(name: str = "parser") -> logging.Logger:
