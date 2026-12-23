@@ -294,7 +294,7 @@ async def fetch_from_alt_sources(url: str, query: str = "") -> dict | None:
                     "url": url,
                     "name": item.get("title") or item.get("name"),
                     "price": item.get("price") or item.get("priceU"),
-                    "availability": "in_stock" if item.get("price") or item.get("priceU") else "unknown",
+                    "availability": "unknown",
                     "brand": item.get("brand"),
                     "image_url": item.get("image"),
                 }
@@ -318,7 +318,7 @@ async def fetch_from_alt_sources(url: str, query: str = "") -> dict | None:
                 "url": f"https://www.wildberries.ru/catalog/{item.get('id')}/detail.aspx",
                 "name": item.get("name"),
                 "price": item.get("sizes", [{}])[0].get("price", {}).get("product") if item.get("sizes") else None,
-                "availability": "in_stock",
+                "availability": "unknown",
                 "brand": item.get("brand"),
                 "image_url": None,
             }

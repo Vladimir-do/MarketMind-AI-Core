@@ -189,7 +189,6 @@ def parse_ozon_api_json(payload: dict, url: str) -> dict | None:
     name_candidates = []
     price = None
     image_url = None
-    out_of_stock = False
 
     name_keys = {"name", "title", "productName", "nameText"}
     price_keys = {"price", "finalPrice", "cardPrice", "currentPrice", "priceWithCard"}
@@ -199,9 +198,6 @@ def parse_ozon_api_json(payload: dict, url: str) -> dict | None:
         for key, value in node.items():
             if isinstance(value, str):
                 text = value.strip()
-                low = text.lower()
-                if "нет в наличии" in low or "закончился" in low or "товар недоступен" in low:
-                    out_of_stock = True
 
                 if key in name_keys and 3 <= len(text) <= 220 and not _is_ozon_blocked_text(text):
                     name_candidates.append(text)
@@ -235,7 +231,19 @@ def parse_ozon_api_json(payload: dict, url: str) -> dict | None:
     if not name:
         return None
 
-    availability = "out_of_stock" if out_of_stock and not price else "in_stock" if price else "out_of_stock"
+    # Price alone is not stock evidence; inspect only product stock widgets.
+    availability = "unknown"
+    widgets = payload.get("widgetStates")
+    if isinstance(widgets, dict):
+        for key, widget in widgets.items():
+            if not any(marker in key.lower() for marker in ("outofstock", "addtocart", "productbutton")):
+                continue
+            text = str(widget).lower()
+            if re.search(r"нет в наличии|товар недоступен|закончился|сообщить о поступлении", text):
+                availability = "out_of_stock"
+                break
+            if re.search(r"\b(в корзину|добавить в корзину|купить)\b", text):
+                availability = "in_stock"
     return {"name": name, "price": price, "availability": availability, "image_url": image_url}
 
 
@@ -255,7 +263,7 @@ def _detect_ozon_html_availability(soup: BeautifulSoup, price: int | None) -> st
     if re.search(r"нет в наличии|товар недоступен|закончился|сообщить о поступлении", stock_text):
         return "out_of_stock"
 
-    return "in_stock" if price else "out_of_stock"
+    return "unknown"
 
 
 def parse_ozon_html(html: str, url: str) -> dict | None:

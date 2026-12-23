@@ -106,6 +106,48 @@ def _wbbasket_candidates(nm_id: int) -> list[str]:
     return [primary] + [b for b in fallback if b != primary]
 
 
+def _minor_units_to_rubles(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 100 <= value <= 10_000_000_000:
+        return None
+    return int(value) // 100
+
+
+def _extract_size_prices(sizes: object, key: str) -> tuple[int | None, int | None]:
+    if not isinstance(sizes, list):
+        return None, None
+    for size in sizes:
+        if not isinstance(size, dict) or not isinstance(size.get("price"), dict):
+            continue
+        data = size["price"]
+        price = _minor_units_to_rubles(data.get(key))
+        if price is None:
+            continue
+        old_price = _minor_units_to_rubles(data.get("basic"))
+        return price, old_price if old_price is not None and old_price > price else None
+    return None, None
+
+
+def _extract_wbbasket_prices(sizes: object) -> tuple[int | None, int | None]:
+    """Return the first positive price from any size in WB card.json."""
+    return _extract_size_prices(sizes, "total")
+
+
+def _stock_status(sizes: object) -> str:
+    if not isinstance(sizes, list):
+        return "unknown"
+    quantities = []
+    for size in sizes:
+        if not isinstance(size, dict) or not isinstance(size.get("stocks"), list):
+            continue
+        for stock in size["stocks"]:
+            qty = stock.get("qty") if isinstance(stock, dict) else None
+            if not isinstance(qty, bool) and isinstance(qty, (int, float)) and 0 <= qty < float("inf"):
+                quantities.append(qty)
+    if any(qty > 0 for qty in quantities):
+        return "in_stock"
+    return "out_of_stock" if quantities else "unknown"
+
+
 def _wb_path_parts(nm_id: int) -> tuple[int, int]:
     return nm_id // 100000, nm_id // 1000
 
@@ -134,10 +176,23 @@ def _build_wb_headers() -> dict[str, str]:
 
 # Несколько версий API — пробуем по очереди
 API_URLS = [
-    "https://card.wb.ru/cards/v2/detail?appType=1&curr=rub&dest=-1257786&nm={nm_id}",
-    "https://card.wb.ru/cards/detail?appType=1&curr=rub&dest=-1257786&nm={nm_id}",
-    "https://card.wb.ru/cards/v1/detail?appType=1&curr=rub&dest=-1257786&nm={nm_id}",
+    "https://card.wb.ru/cards/v4/detail?appType=1&curr=rub&dest=-1257786&spp=30&nm={nm_id}",
 ]
+
+
+def _extract_wb_products(payload: object) -> list[dict]:
+    """Поддерживает оба формата WB: старый data.products и новый products."""
+    if not isinstance(payload, dict):
+        return []
+    data = payload.get("data")
+    products = data.get("products") if isinstance(data, dict) else None
+    if not products:
+        products = payload.get("products")
+    if not isinstance(products, list):
+        return []
+    return [product for product in products if isinstance(product, dict)]
+
+
 WB_WARMUP_SEARCH_URL = (
     "https://search.wb.ru/exactmatch/ru/common/v4/search"
     "?appType=1&curr=rub&dest=-1257786&query=test&resultset=catalog&sort=popular"
@@ -265,7 +320,7 @@ class WildberriesParser(BaseParser):
                             )
                             continue
 
-                        products = data.get("data", {}).get("products", [])
+                        products = _extract_wb_products(data)
                         if not products:
                             reason = f"api not_found: {api_url}"
                             failure_reasons.append(reason)
@@ -375,17 +430,18 @@ class WildberriesParser(BaseParser):
                 price=payload.get("price"),
                 old_price=payload.get("old_price"),
                 discount_pct=payload.get("discount_pct"),
-                availability=payload.get("availability", "out_of_stock"),
+                availability=payload.get("availability") or "unknown",
                 url=url,
                 image_url=payload.get("image_url"),
                 rating=payload.get("rating"),
                 reviews_count=payload.get("reviews_count"),
                 seller_name=payload.get("seller_name"),
+                seller_rating=payload.get("seller_rating"),
                 brand=payload.get("brand"),
                 marketplace="wildberries",
             )
 
-        products = payload.get("data", {}).get("products") or payload.get("products") or []
+        products = _extract_wb_products(payload)
         if not products:
             return None
         return self._parse_product(products[0], url, nm_id, None)
@@ -393,23 +449,13 @@ class WildberriesParser(BaseParser):
     def _parse_product(self, p: dict, url: str, nm_id: int, session) -> ProductData:
         sizes = p.get("sizes", [])
 
-        price = None
-        old_price = None
-        for size in sizes:
-            price_data = size.get("price", {})
-            if price_data.get("product"):
-                price = price_data["product"] // 100
-                old_price_raw = price_data.get("basic", 0)
-                if old_price_raw and old_price_raw != price_data["product"]:
-                    old_price = old_price_raw // 100
-                break
+        price, old_price = _extract_size_prices(sizes, "product")
 
         discount_pct = None
         if price and old_price and old_price > price:
             discount_pct = round((old_price - price) / old_price * 100)
 
-        in_stock = any(stock.get("qty", 0) > 0 for size in sizes for stock in size.get("stocks", []))
-        availability = "in_stock" if in_stock else "out_of_stock"
+        availability = _stock_status(sizes)
 
         image_url = _build_wb_image_url(nm_id)
 
@@ -428,7 +474,8 @@ class WildberriesParser(BaseParser):
             image_url=image_url,
             rating=p.get("reviewRating"),
             reviews_count=p.get("feedbacks"),
-            seller_name=p.get("brand"),
+            seller_name=p.get("supplier") or p.get("supplierName"),
+            seller_rating=p.get("supplierRating"),
             brand=p.get("brand"),
             marketplace="wildberries",
         )
@@ -442,7 +489,7 @@ class WildberriesParser(BaseParser):
     ) -> ProductData | None:
         """Запасной вариант — ищем товар через поисковый API WB."""
         try:
-            search_url = f"https://search.wb.ru/exactmatch/ru/common/v5/search?appType=1&curr=rub&dest=-1257786&query={nm_id}&resultset=catalog&sort=popular"
+            search_url = f"https://search.wb.ru/exactmatch/ru/common/v9/search?appType=1&curr=rub&dest=-1257786&spp=30&lang=ru&page=1&query={nm_id}&resultset=catalog&sort=popular"
             request_proxy = proxy
             if proxy and proxy.startswith(("socks5://", "socks4://", "socks5h://")):
                 request_proxy = None
@@ -464,7 +511,7 @@ class WildberriesParser(BaseParser):
                     )
                     return None
                 data = await resp.json(content_type=None)
-                products = data.get("data", {}).get("products", [])
+                products = _extract_wb_products(data)
                 if not products:
                     await self._record_attempt(
                         url=url,
@@ -587,21 +634,9 @@ class WildberriesParser(BaseParser):
                 )
                 continue
 
-            price = None
-            old_price = None
-            sizes = data.get("sizes") or []
-            if sizes:
-                p = sizes[0].get("price") or {}
-                total = p.get("total")
-                if isinstance(total, (int, float)):
-                    price = int(total) // 100
-                basic = p.get("basic")
-                if isinstance(basic, (int, float)):
-                    old_price = int(basic) // 100
-                    if price and old_price == price:
-                        old_price = None
+            price, old_price = _extract_wbbasket_prices(data.get("sizes"))
 
-            availability = "in_stock" if (data.get("sale") is not None or price is not None) else "out_of_stock"
+            availability = _stock_status(data.get("sizes"))
             discount_pct = None
             if price and old_price and old_price > price:
                 discount_pct = round((old_price - price) / old_price * 100)
@@ -685,24 +720,11 @@ class WildberriesParser(BaseParser):
                 if not nm_id:
                     continue
                 sizes = p.get("sizes", [])
-                price = None
-                old_price = None
-                for size in sizes:
-                    pd = size.get("price", {})
-                    if pd.get("product"):
-                        price = pd["product"] // 100
-                        basic = pd.get("basic")
-                        if isinstance(basic, (int, float)):
-                            basic_rub = int(basic) // 100
-                            if basic_rub > price:
-                                old_price = basic_rub
-                        break
+                price, old_price = _extract_size_prices(sizes, "product")
                 discount_pct = None
                 if price and old_price and old_price > price:
                     discount_pct = round((old_price - price) / old_price * 100)
-                has_stock_rows = any(size.get("stocks") for size in sizes)
-                in_stock = any(stock.get("qty", 0) > 0 for size in sizes for stock in size.get("stocks", []))
-                availability = "unknown" if not has_stock_rows else ("in_stock" if in_stock else "out_of_stock")
+                availability = _stock_status(sizes)
                 results.append(
                     ProductData(
                         name=p.get("name", ""),
