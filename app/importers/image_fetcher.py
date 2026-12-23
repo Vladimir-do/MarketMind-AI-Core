@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
-import socket
-import ssl
 from contextlib import closing
 from functools import lru_cache
 from html import unescape
 from urllib.parse import urljoin, urlparse
 
 from bs4 import BeautifulSoup
+
+from app.utils.public_http import _public_address, _PublicHTTPConnection, _PublicHTTPSConnection
 
 _PLACEHOLDER_IMAGE_HOSTS = {
     "example.com",
@@ -24,55 +24,6 @@ _PLACEHOLDER_IMAGE_HOSTS = {
 _USER_AGENT = "MarketMind-AI-Importer/1.0"
 _REDIRECT_CODES = {301, 302, 303, 307, 308}
 _MAX_REDIRECTS = 5
-
-
-def _public_address(value: str) -> bool:
-    address = ipaddress.ip_address(value.split("%", 1)[0])
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
-        address = address.ipv4_mapped
-    return (
-        address.is_global
-        and not address.is_multicast
-        and not address.is_reserved
-        and not getattr(address, "is_site_local", False)
-    )
-
-
-def _connect_public(host: str, port: int, timeout: float) -> socket.socket:
-    """Resolve once, reject non-public answers, connect to the vetted sockaddr.
-
-    Connecting to the hostname again after validation would permit DNS rebinding.
-    TLS and HTTP still use the original hostname for verification and Host.
-    """
-    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    if not addresses or any(not _public_address(item[4][0]) for item in addresses):
-        raise OSError("Source host must resolve exclusively to public unicast addresses")
-    last_error = None
-    for family, kind, protocol, _, sockaddr in addresses:
-        sock = socket.socket(family, kind, protocol)
-        try:
-            sock.settimeout(timeout)
-            sock.connect(sockaddr)
-            return sock
-        except OSError as exc:
-            last_error = exc
-            sock.close()
-    raise OSError("Could not connect to public source host") from last_error
-
-
-class _PublicHTTPConnection(http.client.HTTPConnection):
-    def connect(self) -> None:
-        self.sock = _connect_public(self.host, self.port, self.timeout)
-
-
-class _PublicHTTPSConnection(http.client.HTTPSConnection):
-    def connect(self) -> None:
-        raw = _connect_public(self.host, self.port, self.timeout)
-        try:
-            self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=self.host)
-        except BaseException:
-            raw.close()
-            raise
 
 
 def _fetch_source(url: str) -> tuple[bytes, str] | None:

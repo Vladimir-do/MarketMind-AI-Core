@@ -6,6 +6,7 @@ import socket
 from unittest.mock import MagicMock, patch
 
 from app.importers import image_fetcher
+from app.utils import public_http
 
 
 def _address(ip):
@@ -30,13 +31,11 @@ def test_private_literal_and_invalid_urls_are_rejected_without_fetch():
 
 def test_mixed_dns_answers_fail_before_connecting():
     with (
-        patch.object(
-            image_fetcher.socket, "getaddrinfo", return_value=[_address("93.184.216.34"), _address("10.0.0.1")]
-        ),
-        patch.object(image_fetcher.socket, "socket") as socket_factory,
+        patch.object(public_http.socket, "getaddrinfo", return_value=[_address("93.184.216.34"), _address("10.0.0.1")]),
+        patch.object(public_http.socket, "socket") as socket_factory,
     ):
         try:
-            image_fetcher._connect_public("shop.example", 443, 12)
+            public_http._connect_public("shop.example", 443, 12)
         except OSError:
             pass
         else:
@@ -46,10 +45,10 @@ def test_mixed_dns_answers_fail_before_connecting():
 
 def test_connect_uses_vetted_numeric_address_without_second_dns_lookup():
     with (
-        patch.object(image_fetcher.socket, "getaddrinfo", return_value=[_address("93.184.216.34")]) as resolver,
-        patch.object(image_fetcher.socket, "socket") as socket_factory,
+        patch.object(public_http.socket, "getaddrinfo", return_value=[_address("93.184.216.34")]) as resolver,
+        patch.object(public_http.socket, "socket") as socket_factory,
     ):
-        sock = image_fetcher._connect_public("shop.example", 443, 12)
+        sock = public_http._connect_public("shop.example", 443, 12)
         resolver.assert_called_once_with("shop.example", 443, type=socket.SOCK_STREAM)
         sock.connect.assert_called_once_with(("93.184.216.34", 443))
         socket_factory.assert_called_once()
@@ -73,7 +72,7 @@ def test_private_redirect_is_rejected_before_another_connection():
 def test_relative_image_uses_final_redirect_url_without_resolving_cdn():
     with (
         patch.object(image_fetcher, "_PublicHTTPSConnection") as connector,
-        patch.object(image_fetcher.socket, "getaddrinfo") as resolver,
+        patch.object(public_http.socket, "getaddrinfo") as resolver,
     ):
         connector.return_value.getresponse.side_effect = [
             _response(302, {"Location": "https://cdn.shop.example/items/page"}),
@@ -94,8 +93,8 @@ def test_relative_image_uses_final_redirect_url_without_resolving_cdn():
 def test_tls_uses_original_hostname_for_certificate_verification():
     raw_socket = MagicMock()
     with (
-        patch.object(image_fetcher, "_connect_public", return_value=raw_socket),
-        patch.object(image_fetcher.ssl, "create_default_context") as context,
+        patch.object(public_http, "_connect_public", return_value=raw_socket),
+        patch.object(public_http.ssl, "create_default_context") as context,
     ):
         connection = image_fetcher._PublicHTTPSConnection("shop.example", port=443, timeout=12)
         connection.connect()

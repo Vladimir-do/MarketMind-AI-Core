@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from bs4 import BeautifulSoup
 
 from app.parsers.base import BaseParser, ProductData
+from app.utils.jsonld import first_offer, iter_jsonld_products
+from app.utils.prices import parse_price
 
 
 @dataclass
@@ -42,9 +44,18 @@ class UniversalParser(BaseParser):
 
     def _detect_page_structure(self, html: str) -> str:
         """Определяет структуру страницы на основе HTML."""
-        html_lower = html.lower()
-        if "загрузка..." in html_lower or "loading" in html_lower or "<div>" not in html:
+        if not html or not html.strip():
             return "EMPTY"
+
+        soup = BeautifulSoup(html, "lxml")
+        visible_text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True)).casefold()
+        has_structured_data = bool(soup.find("script", type="application/ld+json"))
+        if not has_structured_data and (
+            not visible_text or visible_text in {"loading", "loading...", "загрузка", "загрузка..."}
+        ):
+            return "EMPTY"
+
+        html_lower = html.lower()
         if "product" in html_lower and ("price" in html_lower or "цена" in html_lower):
             return "PRODUCT"
         if "catalog" in html_lower or "category" in html_lower:
@@ -85,41 +96,38 @@ class UniversalParser(BaseParser):
         availability: str = "unknown"
 
         # ── 1. JSON-LD (Schema.org Product) ──────────────────────────────────
-        for script in soup.find_all("script", type="application/ld+json"):
-            try:
-                import json
+        for ld in iter_jsonld_products(soup):
+            if isinstance(ld.get("name"), str):
+                name = ld["name"] or name
+            if isinstance(ld.get("description"), str):
+                description = ld["description"] or description
+            img = ld.get("image")
+            if isinstance(img, list):
+                img = img[0] if img else None
+            if isinstance(img, dict):
+                img = img.get("url") or img.get("contentUrl")
+            if isinstance(img, str):
+                image_url = img
 
-                ld = json.loads(script.string or "")
-                if isinstance(ld, list):
-                    ld = next((item for item in ld if item.get("@type") == "Product"), None)
-                elif ld.get("@type") != "Product":
-                    ld = None
-                if ld:
-                    name = ld.get("name")
-                    description = ld.get("description")
-                    img = ld.get("image")
-                    if isinstance(img, list):
-                        img = img[0] if img else None
-                    image_url = img
-                    offers = ld.get("offers")
-                    if isinstance(offers, list):
-                        offers = offers[0] if offers else None
-                    if offers:
-                        raw_price = offers.get("price") or offers.get("lowPrice")
-                        if raw_price:
-                            price = _parse_int_price(raw_price)
-                        high = offers.get("highPrice")
-                        if high:
-                            old_price = _parse_int_price(high)
-                        avail = (offers.get("availability") or "").lower()
-                        if "instock" in avail or "in_stock" in avail:
-                            availability = "in_stock"
-                        elif "outofstock" in avail or "out_of_stock" in avail:
-                            availability = "out_of_stock"
-                        elif "discontinued" in avail:
-                            availability = "deleted"
-            except Exception:
-                pass
+            offers = first_offer(ld)
+            if offers:
+                raw_price = offers.get("price")
+                if raw_price is None:
+                    raw_price = offers.get("lowPrice")
+                if raw_price is not None:
+                    price = _parse_int_price(raw_price)
+                high = offers.get("highPrice")
+                if high is not None:
+                    old_price = _parse_int_price(high)
+                avail = str(offers.get("availability") or "").lower()
+                if "instock" in avail or "in_stock" in avail:
+                    availability = "in_stock"
+                elif "outofstock" in avail or "out_of_stock" in avail:
+                    availability = "out_of_stock"
+                elif "discontinued" in avail:
+                    availability = "deleted"
+            if name or price is not None:
+                break
 
         # ── 2. Open Graph ────────────────────────────────────────────────────
         if not name:
@@ -172,11 +180,24 @@ class UniversalParser(BaseParser):
                 for elem in soup.select(selector):
                     content = elem.get("content") or elem.get_text(strip=True)
                     parsed = _parse_int_price(content)
-                    if parsed and 1 < parsed < 100_000_000:
+                    if parsed is not None:
                         price = parsed
                         break
                 if price is not None:
                     break
+
+        # ── 5a. Цена в видимом тексте с явной меткой ───────────────────────
+        if price is None:
+            visible_text = soup.get_text(" ", strip=True)
+            price_match = re.search(
+                r"(?:цена|price)\s*[:：]?\s*([\d\s\u00a0.,]+)",
+                visible_text,
+                flags=re.IGNORECASE,
+            )
+            if price_match:
+                parsed = _parse_int_price(price_match.group(1))
+                if parsed is not None:
+                    price = parsed
 
         # ── 6. itemprop / class эвристики для изображения ────────────────────
         if not image_url:
@@ -245,21 +266,8 @@ class UniversalParser(BaseParser):
 
 
 def _parse_int_price(raw) -> int | None:
-    """Извлекает целое число цены из строки или числа."""
-    if raw is None:
-        return None
-    if isinstance(raw, (int, float)):
-        return int(raw)
-    text = str(raw).strip()
-    text = re.sub(r"[^\d.,]", "", text)
-    text = text.replace(",", "")
-    text = re.sub(r"\.(?=.*\d{3})", "", text)
-    if not text:
-        return None
-    try:
-        value = int(float(text))
-        if 1 <= value <= 100_000_000:
-            return value
-    except (ValueError, OverflowError):
-        pass
+    """Preserve the legacy integer price contract with safe localized parsing."""
+    value = parse_price(raw)
+    if value is not None and 1 <= value <= 100_000_000:
+        return int(value)
     return None
