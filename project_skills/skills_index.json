@@ -939,7 +939,10 @@
         "tests/test_task_intents.py",
         "tests/test_task_planner.py",
         "tests/test_agent_loop.py",
-        "docs/LOCAL_RELEASE_READINESS.md"
+        "docs/LOCAL_RELEASE_READINESS.md",
+        "scripts/build_local_release.py",
+        "scripts/local_release_smoke.py",
+        "scripts/install_local.py"
       ]
     },
     {

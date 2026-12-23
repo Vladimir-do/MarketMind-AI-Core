@@ -40,8 +40,8 @@ Evidence baseline: commit `22447d258a49f2ee708daf519381a1442545512e`, CI run [51
 
 - [ ] P0: Review all historical diffs and current implementations, including overlapping PRs; record reviewed SHAs and unresolved findings. Do not equate commit messages with code review.
 - [ ] P0: Run clean-install launcher smoke tests on Windows and Linux with isolated synthetic runtime, verify startup, shutdown, restart and persistence.
-- [ ] P0: Verify backup/restore and migration from a representative previous schema, including failed restore recovery and exclusive process ownership.
-- [ ] P0: Exercise full local workflow: import, edit, competitor analysis with fixtures, content generation with mock provider, approval, rollback, export and archive.
+- [x] P0: Verify backup/restore and migration from the synthetic previous schema `c2475736d3e0`; regression tests cover failed restore recovery and exclusive process ownership. The operator's existing database must still be backed up and checked before upgrading.
+- [x] P0: Exercise full local workflow: import, edit, competitor analysis with fixtures, content generation with mock provider, approval, rollback, export and archive.
 - [x] P1: Add a container runtime smoke test (build alone is insufficient); CI now starts Web with network isolation and checks GET /projects. Re-run it for the final release candidate.
 - [ ] P1: Review dependency reproducibility, package contents, licenses and fresh advisory results before tagging.
 - [ ] P1: Run opt-in marketplace, AI and Telegram acceptance with operator-controlled test credentials; no automatic publishing or production data mutations.
@@ -69,6 +69,73 @@ Release branch: `release/local-stabilization`, draft PR [#7](https://github.com/
 
 **Upgrade warning:** older launchers could override runtime paths from .env. Before running the revised launcher, verify the existing actual SQLite and workspace locations, back them up, and explicitly configure the desired paths. No automatic data relocation is performed. New generic remote HTML requests are direct public HTTP(S), standard ports, bounded responses only; use a supplied HTML fixture for private/local pages rather than making server-side requests to local services.
 
-**Still required:** final commit CI green, native Windows launcher acceptance, operator confirmation of migration/restore on a representative non-production copy, workflow confirmation, and opt-in real integration checks. Do not tag or merge until these are verified.
+### Cross-platform CI baseline
+
+CI for `33ad609d196edaaf3246abbc01c43b9c7c490413`:
+[51303880661](https://github.com/Vladimir-do/MarketMind-AI-Core/actions/runs/51303880661)
+completed successfully in all seven jobs.
+
+| Environment | Passed | Skipped |
+| --- | ---: | ---: |
+| Ubuntu / Python 3.11 | 1030 | 0 |
+| Ubuntu / Python 3.12 | 1030 | 0 |
+| Windows / Python 3.11 | 1026 | 4 |
+| Windows / Python 3.12 | 1026 | 4 |
+
+Windows skips are three Bash/POSIX scheduled-launcher tests and one
+POSIX open-inode atomic-swap test. Lint, asset reproduction, Skillpack,
+dependency audit and conditional Docker runtime smoke succeeded. Dependency
+audit results are point-in-time. Forty parser dependency deprecation
+warnings remain per test job.
+
+### Installable local source package
+
+Run `python scripts/build_local_release.py --output /path/to/output` from
+a Git checkout. The ZIP is built from the committed tree, not the worktree.
+It includes the local application, migration scripts, local Web assets and
+license notices, launchers, sample data, tests and documentation; it omits
+developer-specific agent hooks and archival tree listings, and never includes
+untracked runtime data or .env. The adjacent SHA-256 file detects transfer
+corruption. A source ZIP does not bundle Python or third-party wheels.
+
+1. Extract the ZIP into a new directory (do not overwrite existing data).
+2. On Windows run `py -3.12 scripts/install_local.py`, or Linux run
+   `python3 scripts/install_local.py` with Python 3.11/3.12. This creates
+   the local virtual environment, installs requirements and runs `pip check`.
+   Internet access to the package index is required on first installation.
+3. Launch `start_marketmind.bat` on Windows or
+   `bash start_marketmind.sh --web` on Linux. Open
+   http://127.0.0.1:18080/projects or http://127.0.0.1:8000/projects,
+   respectively. Stop the actual server with Ctrl+C.
+4. For a fresh install, do not configure external keys yet. For an upgrade,
+   stop other processes, create an independent copy of the old runtime and
+   database, verify its actual location and configure the new instance to
+   use a **test copy** first. Then confirm schema status and product counts,
+   import and export, backup and restore, before switching to real data.
+5. The native release CI matrix extracts the archive into a clean directory,
+   installs into a new venv and runs the native startup smoke twice using
+   synthetic data and a runtime path with spaces. It checks project
+   persistence, DATA_DIR precedence, SQLite integrity and backup checksums.
+   Linux checks graceful application shutdown; Windows CI stops its own
+   process tree and checks crash recovery, not interactive Ctrl+C. Each
+   successful job publishes its ZIP, checksum and per-platform resolved
+   dependency versions. The dependency list is an installation record,
+   not a cross-platform, hash-locked offline distribution.
+
+### Optional integrations and owner acceptance
+
+No production credentials or real marketplace, cloud AI or Telegram calls
+are required for local import, editing, offline suggestions, reports,
+exports or backup/restore. Real integrations require operator-controlled
+test credentials and explicit opt-in. Test them with a disposable project,
+a small operator-selected public product URL, a non-sensitive AI prompt
+with usage limits, and a dedicated test bot; never enter credentials in
+a pull request or chat. Browser-backed parsing requires separate Playwright
+Chromium installation, as documented in README.
+
+**Still required:** successful package smoke on all target platforms for the
+final candidate, optional live integration validation if used, and the
+owner's acceptance on a non-production copy before merge or release tag.
+Do not claim these from the earlier CI baseline.
 
 Keep changes on the release branch and PR in draft. Treat these items as pending until evidence is recorded; do not infer completion from historical test totals.

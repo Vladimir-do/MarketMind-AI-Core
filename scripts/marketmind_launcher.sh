@@ -21,13 +21,13 @@ pause() {
   read -r -p "Нажми Enter, чтобы вернуться в меню..."
 }
 
-run_planned() { "$ROOT_DIR/scripts/planned_marketmind_run.sh"; }
+run_planned() { bash "$ROOT_DIR/scripts/planned_marketmind_run.sh"; }
 
 run_web() {
   local port="${MARKETMIND_WEB_PORT:-8000}"
   if ! "$PYTHON_BIN" -m app.runtime_cli backup-if-needed; then
     echo "Не удалось создать резервную копию. Веб-интерфейс не запущен." >&2
-    return 0
+    return 1
   fi
   echo "Веб-интерфейс: http://127.0.0.1:$port"
   echo "Остановка: Ctrl+C"
@@ -43,6 +43,16 @@ run_telegram() {
 run_metrics() { "$PYTHON_BIN" -m app.main --metrics "${MARKETMIND_METRICS_LIMIT:-20}"; }
 run_blocks() { "$PYTHON_BIN" -m app.main --blocks "${MARKETMIND_BLOCKS_LIMIT:-20}"; }
 run_ozon_login() { "$PYTHON_BIN" -m app.main --ozon-login; }
+
+# Non-interactive startup is useful for service managers and release smoke tests.
+if [[ "${1:-}" == "--web" && $# == 1 ]]; then
+  port="${MARKETMIND_WEB_PORT:-8000}"
+  "$PYTHON_BIN" -m app.runtime_cli backup-if-needed
+  exec "$PYTHON_BIN" -m app.main --web --host 127.0.0.1 --port "$port"
+elif [[ $# != 0 ]]; then
+  echo "Usage: bash start_marketmind.sh [--web]" >&2
+  exit 2
+fi
 
 while true; do
   if [[ -t 1 && -n "${TERM:-}" ]]; then clear; fi
@@ -65,7 +75,7 @@ MENU
   echo
   case "$choice" in
     1) run_planned; pause ;;
-    2) run_web; pause ;;
+    2) run_web || echo "Веб-интерфейс завершился с ошибкой." >&2; pause ;;
     3) run_metrics; pause ;;
     4) run_blocks; pause ;;
     5) run_ozon_login; pause ;;

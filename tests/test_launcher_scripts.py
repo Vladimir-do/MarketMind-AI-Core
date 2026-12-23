@@ -72,3 +72,49 @@ fi
         self.assertIn("--report", calls)
         self.assertIn("Failed stage: Update products:9", log)
         self.assertNotIn("Run completed successfully", result.stdout)
+
+
+@unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "requires Bash on POSIX")
+class NativeWebLauncherTests(unittest.TestCase):
+    def test_extracted_launcher_runs_without_executable_bits_and_aborts_on_backup_failure(self):
+        source = SCRIPT.parents[1]
+        with tempfile.TemporaryDirectory(prefix="release test ") as temp_dir:
+            root = Path(temp_dir)
+            (root / "scripts").mkdir()
+            # Typical ZIP extraction tools do not preserve executable modes.
+            for relative in ("start_marketmind.sh", "scripts/marketmind_launcher.sh"):
+                destination = root / relative
+                destination.write_bytes((source / relative).read_bytes())
+                destination.chmod(0o600)
+            fake = root / "fake python"
+            fake.write_text(
+                """#!/usr/bin/env bash
+if [[ "$1" == "-c" ]]; then
+  printf '%s\\n' "$MARKETMIND_DATA_DIR"
+  exit 0
+fi
+printf '%s\\n' "$*" >> "$TEST_CALLS"
+if [[ "$TEST_FAILURE" == "1" && "$*" == *"backup-if-needed"* ]]; then
+  exit 9
+fi
+""",
+                encoding="utf-8",
+            )
+            fake.chmod(0o700)
+            calls = root / "calls.txt"
+            env = {
+                **os.environ,
+                "MARKETMIND_PYTHON_BIN": str(fake),
+                "MARKETMIND_DATA_DIR": str(root / "test data"),
+                "MARKETMIND_WEB_PORT": "12345",
+                "TEST_CALLS": str(calls),
+            }
+            command = ["bash", str(root / "start_marketmind.sh"), "--web"]
+            result = subprocess.run(command, env={**env, "TEST_FAILURE": "1"}, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 9)
+            self.assertNotIn("app.main", calls.read_text())
+            calls.unlink()
+            result = subprocess.run(command, env={**env, "TEST_FAILURE": "0"}, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0)
+            self.assertIn("-m app.runtime_cli init\n-m app.runtime_cli backup-if-needed\n", calls.read_text())
+            self.assertIn("-m app.main --web --host 127.0.0.1 --port 12345", calls.read_text())

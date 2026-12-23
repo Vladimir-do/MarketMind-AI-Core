@@ -163,18 +163,17 @@ Supported Python: 3.11 or 3.12. Run from the repository root.
 Linux:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
+python3 scripts/install_local.py
 bash start_marketmind.sh
 ```
 
 Select the Web interface in the launcher (default `http://127.0.0.1:8000/projects`).
+Alternatively run `bash start_marketmind.sh --web` directly.
 
 Windows (PowerShell):
 
 ```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+py -3.12 scripts/install_local.py
 .\start_marketmind.bat
 ```
 
@@ -185,6 +184,14 @@ The UI uses committed local HTMX, Tailwind CSS and Chart.js assets; Node.js is
 only needed by developers regenerating assets, not by operators.
 For browser-dependent marketplace parsing, separately run
 `python -m playwright install chromium` from the virtual environment.
+
+The installer requires Internet access to download Python dependencies, creates
+or reuses the supported project virtual environment, checks dependency
+consistency, and does not create or overwrite `.env` or change the database.
+For a source ZIP, extract into a new directory before installing. The CI
+`local-release` matrix produces the source ZIP, SHA-256 and exact resolved
+dependency list only after fresh installation and native launcher acceptance.
+See [local release instructions](docs/LOCAL_RELEASE_READINESS.md).
 
 ### 2. Configure optional integrations
 

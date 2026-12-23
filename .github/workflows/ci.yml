@@ -87,3 +87,38 @@ jobs:
             sleep 2
           done
           exit 1
+
+  local-release:
+    name: local-release (${{ matrix.os }}, Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "${{ matrix.python }}"
+          cache: pip
+      - name: Build and verify committed source ZIP
+        run: python scripts/build_local_release.py --output release-artifacts
+      - name: Extract release (without Git or inherited runtime)
+        run: python -c "import pathlib, shutil; shutil.unpack_archive(next(pathlib.Path('release-artifacts').glob('*.zip')), 'release-extracted')"
+      - name: Install into clean local virtual environment
+        working-directory: release-extracted/MarketMind-AI-Core
+        run: python scripts/install_local.py
+      - name: Exercise native startup, restart and backup
+        working-directory: release-extracted/MarketMind-AI-Core
+        run: python scripts/local_release_smoke.py
+      - name: Record actual resolved dependency versions
+        working-directory: release-extracted/MarketMind-AI-Core
+        run: python -c "import os, pathlib, subprocess; p=pathlib.Path('.venv')/('Scripts/python.exe' if os.name=='nt' else 'bin/python'); pathlib.Path('../../release-artifacts/resolved-dependencies.txt').write_bytes(subprocess.check_output([str(p), '-m', 'pip', 'freeze', '--all']))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marketmind-local-${{ matrix.os }}-py${{ matrix.python }}
+          path: release-artifacts/
+          if-no-files-found: error
+          retention-days: 30
