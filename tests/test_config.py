@@ -179,6 +179,27 @@ class ConfigTests(unittest.TestCase):
 
 
 class RuntimePathConfigTests(unittest.TestCase):
+    def test_runtime_directory_failure_is_not_silently_redirected(self):
+        import app.config as config
+
+        with (
+            patch.dict("os.environ", {"MARKETMIND_DATA_DIR": "", "MARKETMIND_HOME": ""}, clear=False),
+            patch.object(config, "_is_writable_dir", return_value=False),
+            self.assertRaisesRegex(RuntimeError, "неожиданном временном каталоге"),
+        ):
+            config._runtime_data_dir()
+
+    def test_runtime_directory_uses_explicit_writable_override(self):
+        import app.config as config
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(
+                "os.environ",
+                {"MARKETMIND_DATA_DIR": "", "MARKETMIND_HOME": tmp},
+                clear=False,
+            ):
+                self.assertEqual(config._runtime_data_dir(), Path(tmp))
+
     def test_marketmind_home_is_preferred_runtime_root(self):
         import app.config as config
 
