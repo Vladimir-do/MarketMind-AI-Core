@@ -1,4 +1,5 @@
 import json
+import os
 import ssl
 
 import aiohttp
@@ -64,20 +65,16 @@ async def ask_ai(
 async def _ask_claude(prompt: str, *, system: str, max_tokens: int) -> str:
     if not ANTHROPIC_API_KEY:
         return ai_missing_message()
-    try:
-        import anthropic
+    from app.ai_recommendation.providers.anthropic_provider import DEFAULT_ANTHROPIC_MODEL, AnthropicProvider
 
-        client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
-        response = await client.messages.create(
-            model="claude-3-5-sonnet-latest",
-            max_tokens=max_tokens,
-            system=system,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        return response.content[0].text
-    except Exception as e:
-        logger.error("Claude API error: %r", e, exc_info=True)
-        return f"AI error: {type(e).__name__}: {e}" if str(e) else f"AI error: {type(e).__name__}"
+    provider = AnthropicProvider(
+        api_key=ANTHROPIC_API_KEY,
+        model=os.getenv("ANTHROPIC_MODEL", "").strip() or DEFAULT_ANTHROPIC_MODEL,
+    )
+    response = await provider.complete(prompt, system=system, max_tokens=max_tokens)
+    if response.ok:
+        return response.text
+    return f"AI error: {response.error_type}: {response.error_message}"
 
 
 async def _ask_grok(prompt: str, *, system: str, max_tokens: int) -> str:
@@ -124,8 +121,6 @@ async def _ask_grok(prompt: str, *, system: str, max_tokens: int) -> str:
 async def _ask_groq(prompt: str, *, system: str, max_tokens: int) -> str:
     if not GROQ_API_KEY:
         return ai_missing_message()
-    import os
-
     proxy_url = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or None
     try:
         headers = {

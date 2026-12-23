@@ -7,7 +7,7 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
-from app.ai_recommendation.providers.anthropic_provider import AnthropicProvider
+from app.ai_recommendation.providers.anthropic_provider import DEFAULT_ANTHROPIC_MODEL, AnthropicProvider
 from app.ai_recommendation.providers.ollama_provider import OllamaProvider
 from app.ai_recommendation.providers.openai_compatible import OpenAICompatibleProvider
 
@@ -33,7 +33,7 @@ _PROVIDER_MODELS: dict[ProviderType, str] = {
     ProviderType.deepseek: "deepseek-chat",
     ProviderType.mimo: "mimo-auto",
     ProviderType.ollama: "llama3",
-    ProviderType.claude: "claude-3-haiku-20240307",
+    ProviderType.claude: DEFAULT_ANTHROPIC_MODEL,
     ProviderType.grok: "grok-1",
     ProviderType.gemini: "gemini-2.5-flash",
     ProviderType.groq: "openai/gpt-oss-120b",
@@ -74,7 +74,7 @@ def create_provider(provider_type: ProviderType, **kwargs) -> BaseAIProvider:
             timeout=kwargs.get("timeout", 120.0),
         )
 
-    # OpenAI-compatible: openai, deepseek, mimo, claude, grok, gemini
+    # OpenAI-compatible: openai, deepseek, mimo, grok, gemini, groq
     api_key = kwargs.get("api_key", "")
     if not api_key:
         env_key = _PROVIDER_KEYS.get(provider_type, "")

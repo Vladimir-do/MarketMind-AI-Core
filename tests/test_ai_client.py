@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 
 import app.ai_client as ai_client
+from app.ai_recommendation.provider import AIResponse
 
 
 class _FakeGeminiResponse:
@@ -72,6 +73,19 @@ class AiClientTests(unittest.IsolatedAsyncioTestCase):
             result = await ai_client.ask_ai("hello")
         self.assertEqual(result, "ok")
         ask_claude.assert_awaited_once()
+
+    async def test_legacy_claude_uses_native_provider_and_model_override(self):
+        with (
+            patch.object(ai_client, "ANTHROPIC_API_KEY", "sk-test"),
+            patch.dict("os.environ", {"ANTHROPIC_MODEL": "custom-model"}),
+            patch("app.ai_recommendation.providers.anthropic_provider.AnthropicProvider") as provider,
+        ):
+            provider.return_value.complete = AsyncMock(return_value=AIResponse(text="ok", model="custom-model"))
+            result = await ai_client._ask_claude("hello", system="system", max_tokens=10)
+
+        self.assertEqual(result, "ok")
+        provider.assert_called_once_with(api_key="sk-test", model="custom-model")
+        provider.return_value.complete.assert_awaited_once_with("hello", system="system", max_tokens=10)
 
     async def test_grok_string_error_payload_does_not_crash(self):
         class FakeResponse:

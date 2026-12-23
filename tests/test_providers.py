@@ -7,6 +7,7 @@ import os
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
+from app.ai_recommendation.providers.anthropic_provider import DEFAULT_ANTHROPIC_MODEL, AnthropicProvider
 from app.ai_recommendation.providers.factory import (
     ProviderType,
     create_configured_provider,
@@ -118,6 +119,72 @@ class TestOpenAICompatibleProvider(unittest.TestCase):
         self.assertEqual(p2._base_url, "https://api.mimo.ai/v1")
 
 
+class TestAnthropicProvider(unittest.TestCase):
+    def test_native_messages_contract(self):
+        p = AnthropicProvider(api_key="sk-ant-test", model="custom-model")
+        body = {
+            "content": [
+                {"type": "text", "text": "first "},
+                {"type": "tool_use", "id": "tool"},
+                {"type": "text", "text": "second"},
+            ],
+            "model": "actual-model",
+            "usage": {"input_tokens": 7, "output_tokens": 4},
+        }
+        session = _make_session_mock(_make_async_response(body))
+        with patch("aiohttp.ClientSession", return_value=session):
+            result = _run(p.complete("hello", system="be brief", max_tokens=50))
+
+        self.assertTrue(result.ok)
+        self.assertEqual(result.text, "first second")
+        self.assertEqual(result.model, "actual-model")
+        self.assertEqual((result.input_tokens, result.output_tokens), (7, 4))
+        session.__aenter__.return_value.post.assert_called_once_with(
+            "https://api.anthropic.com/v1/messages",
+            json={
+                "model": "custom-model",
+                "max_tokens": 50,
+                "temperature": 0.3,
+                "messages": [{"role": "user", "content": "hello"}],
+                "system": "be brief",
+            },
+            headers={
+                "x-api-key": "sk-ant-test",
+                "anthropic-version": "2023-06-01",
+                "content-type": "application/json",
+            },
+            allow_redirects=False,
+        )
+
+    def test_http_error_preserves_status_and_redacts_key(self):
+        p = AnthropicProvider(api_key="sk-ant-test")
+        session = _make_session_mock(_make_async_response({"error": {"message": "invalid sk-ant-test"}}, 401))
+        with patch("aiohttp.ClientSession", return_value=session):
+            result = _run(p.complete("hello"))
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status_code, 401)
+        self.assertEqual(result.error_stage, "http")
+        self.assertNotIn("sk-ant-test", result.error_message)
+
+    def test_non_json_http_error_preserves_status(self):
+        p = AnthropicProvider(api_key="sk-ant-test")
+        response = _make_async_response({}, 502)
+        response.__aenter__.return_value.json.side_effect = ValueError("not JSON")
+        with patch("aiohttp.ClientSession", return_value=_make_session_mock(response)):
+            result = _run(p.complete("hello"))
+        self.assertFalse(result.ok)
+        self.assertEqual(result.status_code, 502)
+        self.assertEqual(result.error_stage, "http")
+
+    def test_no_text_is_parse_error(self):
+        p = AnthropicProvider(api_key="sk-ant-test")
+        session = _make_session_mock(_make_async_response({"content": [{"type": "tool_use"}]}))
+        with patch("aiohttp.ClientSession", return_value=session):
+            result = _run(p.complete("hello"))
+        self.assertFalse(result.ok)
+        self.assertEqual(result.error_stage, "parse")
+
+
 class TestOllamaProvider(unittest.TestCase):
     def test_is_available(self):
         p = OllamaProvider()
@@ -208,14 +275,24 @@ class TestFactory(unittest.TestCase):
 
     @patch.dict("os.environ", {"AI_PROVIDER": "claude", "ANTHROPIC_API_KEY": "sk-ant-test"})
     def test_create_configured_provider_claude_is_available(self):
-        """Regression test: ProviderType.claude previously had no base_url in
-        _PROVIDER_BASE_URLS, so is_available() was always False even with a
-        valid ANTHROPIC_API_KEY."""
+        """Claude must use its native Messages API rather than chat completions."""
         p = create_configured_provider()
-        self.assertIsInstance(p, OpenAICompatibleProvider)
+        self.assertIsInstance(p, AnthropicProvider)
         self.assertEqual(p.name(), "claude")
         self.assertTrue(p.is_available(), "claude provider must be available with a valid API key")
         self.assertTrue(p.base_url, "claude provider must resolve a non-empty base_url")
+
+    @patch.dict("os.environ", {"AI_PROVIDER": "claude", "ANTHROPIC_API_KEY": "", "ANTHROPIC_MODEL": ""})
+    def test_claude_uses_supported_default_and_requires_key(self):
+        p = create_configured_provider()
+        self.assertIsInstance(p, AnthropicProvider)
+        self.assertEqual(p.model, DEFAULT_ANTHROPIC_MODEL)
+        self.assertEqual(p.model, "claude-haiku-4-5-20251001")
+        self.assertFalse(p.is_available())
+
+    @patch.dict("os.environ", {"AI_PROVIDER": "claude", "ANTHROPIC_MODEL": "custom-model"})
+    def test_claude_model_override(self):
+        self.assertEqual(create_configured_provider().model, "custom-model")
 
     def test_create_configured_provider_default_matches_config_ai_provider_default(self):
         """When AI_PROVIDER is unset, the factory's hardcoded default must
