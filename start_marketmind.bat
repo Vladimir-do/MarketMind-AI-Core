@@ -48,7 +48,7 @@ mkdir "%MARKETMIND_HOME%\logs" 2>nul
 echo РАБОЧИЙ РЕЖИМ. ДАННЫЕ СОХРАНЯЮТСЯ
 echo MARKETMIND_HOME=%MARKETMIND_HOME%
 echo MCP сервер: опционально, настройка в .env
-"%PYTHON%" -m app.runtime_cli backup-if-needed
+"%PYTHON%" %PYTHON_ARGS% -m app.runtime_cli backup-if-needed
 if errorlevel 1 (
   echo Не удалось создать резервную копию. Веб-интерфейс не запущен.
   exit /b 1
