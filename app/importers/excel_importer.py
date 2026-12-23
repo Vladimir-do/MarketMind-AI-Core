@@ -7,7 +7,9 @@ from typing import Any
 
 import openpyxl
 
+from app import config
 from app.importers.base import DEFAULT_FIELD_MAPPING, BaseImporter
+from app.importers.file_limits import validate_excel_archive
 
 
 class ExcelImporter(BaseImporter):
@@ -26,30 +28,33 @@ class ExcelImporter(BaseImporter):
         return []
 
     def extract(self, source: str | Path) -> list[dict[str, Any]]:
+        validate_excel_archive(Path(source))
         wb = openpyxl.load_workbook(source, read_only=True, data_only=True)
-        ws = wb.active
-        if ws is None or ws.max_row is None or ws.max_row < 2:
+        try:
+            ws = wb.active
+            if ws is None:
+                return []
+            if ws.max_column is not None and ws.max_column > config.IMPORT_MAX_COLUMNS:
+                raise ValueError("В Excel-файле слишком много колонок")
+            if ws.max_row is not None and ws.max_row > config.IMPORT_MAX_ROWS + 1:
+                raise ValueError("В Excel-файле слишком много строк")
+            rows_iter = ws.iter_rows(max_col=ws.max_column or config.IMPORT_MAX_COLUMNS, values_only=True)
+            header_raw = next(rows_iter, None)
+            if not header_raw:
+                return []
+            headers = [str(h).strip().lower() if h is not None else f"col_{i}" for i, h in enumerate(header_raw)]
+            rows: list[dict[str, Any]] = []
+            for index, row in enumerate(rows_iter, start=1):
+                if index > config.IMPORT_MAX_ROWS:
+                    raise ValueError("В Excel-файле слишком много строк")
+                if any(len(str(value or "")) > config.IMPORT_MAX_CELL_CHARS for value in row):
+                    raise ValueError("Слишком длинное значение в Excel")
+                row_dict = {headers[i]: row[i] for i in range(min(len(headers), len(row))) if row[i] is not None}
+                if row_dict:
+                    rows.append(row_dict)
+            return rows
+        finally:
             wb.close()
-            return []
-
-        rows_iter = ws.iter_rows(values_only=True)
-        header_raw = next(rows_iter, None)
-        if not header_raw:
-            wb.close()
-            return []
-
-        headers = [str(h).strip().lower() if h is not None else f"col_{i}" for i, h in enumerate(header_raw)]
-
-        rows: list[dict[str, Any]] = []
-        for row in rows_iter:
-            if row is None:
-                continue
-            row_dict = {headers[i]: row[i] for i in range(min(len(headers), len(row))) if i < len(row) and row[i] is not None}
-            if any(v is not None for v in row_dict.values()):
-                rows.append(row_dict)
-
-        wb.close()
-        return rows
 
     def field_mapping(self) -> dict[str, str]:
         return DEFAULT_FIELD_MAPPING

@@ -123,16 +123,18 @@ class CardFillerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("категория", preview)
 
     async def test_enhanced_card_uses_ai_json_when_available(self):
-        ai_response = json.dumps({
-            "name": "Кабель USB-C для зарядки и передачи данных",
-            "description": "Надежный кабель USB-C для ежедневной зарядки устройств и передачи данных.",
-            "category_hint": "Кабели",
-            "brand": "Нет бренда",
-            "attributes": {"Назначение": "зарядка и передача данных"},
-            "keywords": ["кабель usb-c", "кабель для зарядки"],
-            "checklist": ["Проверить длину кабеля"],
-            "notes": "AI улучшил название и описание без добавления неподтвержденных фактов.",
-        })
+        ai_response = json.dumps(
+            {
+                "name": "Кабель USB-C для зарядки и передачи данных",
+                "description": "Надежный кабель USB-C для ежедневной зарядки устройств и передачи данных.",
+                "category_hint": "Кабели",
+                "brand": "Нет бренда",
+                "attributes": {"Назначение": "зарядка и передача данных"},
+                "keywords": ["кабель usb-c", "кабель для зарядки"],
+                "checklist": ["Проверить длину кабеля"],
+                "notes": "AI улучшил название и описание без добавления неподтвержденных фактов.",
+            }
+        )
         with (
             patch("app.card_filler.ai_is_available", return_value=True),
             patch("app.card_filler.ask_ai", new=AsyncMock(return_value=ai_response)),
@@ -213,7 +215,6 @@ class CardFillerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("AI-доработка недоступна", draft.ai_notes)
         self.assertIn("Кабель USB-C", draft.name)
-
 
     def test_keywords_cleanup_drops_technical_tokens(self):
         draft = build_ozon_card_draft(

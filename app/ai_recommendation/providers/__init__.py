@@ -1,5 +1,6 @@
 """Real AI providers for the recommendation engine."""
 
+from app.ai_recommendation.providers.anthropic_provider import AnthropicProvider
 from app.ai_recommendation.providers.base import BaseAIProvider
 from app.ai_recommendation.providers.factory import (
     ProviderType,
@@ -12,6 +13,7 @@ from app.ai_recommendation.providers.openai_compatible import OpenAICompatiblePr
 
 __all__ = [
     "BaseAIProvider",
+    "AnthropicProvider",
     "OpenAICompatibleProvider",
     "OllamaProvider",
     "FallbackAIProvider",

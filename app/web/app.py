@@ -6,12 +6,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app import config
 from app.config import logger
+from app.web.local_boundary import LocalWebBoundary
 
 WEB_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = WEB_DIR / "templates"
@@ -43,6 +44,7 @@ if TYPE_CHECKING:
 
 def create_app() -> FastAPI:
     import warnings
+
     warnings.filterwarnings("ignore", message=".*TLS in TLS.*")
     from app.runtime_paths import runtime_banner
 
@@ -57,8 +59,10 @@ def create_app() -> FastAPI:
         await db.init()
         app.state.db = db
         app.state.ai_queue = DatabaseApprovalQueue(db)
-        yield
-        await db._engine.dispose()
+        try:
+            yield
+        finally:
+            await app.state.db._engine.dispose()
 
     app = FastAPI(title="MarketMind AI", version="0.1.0", lifespan=lifespan)
 
@@ -67,6 +71,12 @@ def create_app() -> FastAPI:
         "htmx.min.js": (vendor_dir / "htmx.min.js", "application/javascript; charset=utf-8"),
         "htmx.LICENSE.txt": (vendor_dir / "htmx.LICENSE.txt", "text/plain; charset=utf-8"),
         "htmx.meta.json": (vendor_dir / "htmx.meta.json", "application/json; charset=utf-8"),
+        "tailwind.min.css": (vendor_dir / "tailwind.min.css", "text/css; charset=utf-8"),
+        "chart.umd.min.js": (vendor_dir / "chart.umd.min.js", "application/javascript; charset=utf-8"),
+        "tailwind.LICENSE.txt": (vendor_dir / "tailwind.LICENSE.txt", "text/plain; charset=utf-8"),
+        "chart.LICENSE.txt": (vendor_dir / "chart.LICENSE.txt", "text/plain; charset=utf-8"),
+        "chart-color.LICENSE.txt": (vendor_dir / "chart-color.LICENSE.txt", "text/plain; charset=utf-8"),
+        "local-assets.meta.json": (vendor_dir / "local-assets.meta.json", "application/json; charset=utf-8"),
     }
 
     @app.get("/static/vendor/{filename}")
@@ -81,12 +91,11 @@ def create_app() -> FastAPI:
             return Response(file_path.read_text(encoding="utf-8"), media_type=media_type)
         return Response(file_path.read_bytes(), media_type=media_type)
 
+    # Same-origin HTMX UI needs no CORS. Allow 1 MiB multipart envelope
+    # above the file limit; each uploaded file is checked separately.
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        LocalWebBoundary,
+        max_body_bytes=config.IMPORT_MAX_FILE_BYTES + 1024 * 1024,
     )
 
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -99,11 +108,11 @@ def create_app() -> FastAPI:
     from app.web.routes.import_ import router as import_router
     from app.web.routes.product_detail import router as product_detail_router
     from app.web.routes.products import router as products_router
+    from app.web.routes.projects import _editor_error
     from app.web.routes.projects import router as projects_router
     from app.web.routes.reports import router as reports_router
     from app.web.routes.suggestions import router as suggestions_router
     from app.web.routes.system import router as system_router
-    from app.web.routes.projects import _editor_error
 
     @app.exception_handler(Exception)
     async def handle_unhandled_exception(request: Request, exc: Exception) -> JSONResponse:
@@ -118,9 +127,7 @@ def create_app() -> FastAPI:
         affect HTTPException handling: Starlette dispatches HTTPException to
         FastAPI's own registered handler for that exact type before this
         catch-all Exception handler is ever considered."""
-        logger.error(
-            "Unhandled exception in %s %s: %r", request.method, request.url.path, exc, exc_info=exc
-        )
+        logger.error("Unhandled exception in %s %s: %r", request.method, request.url.path, exc, exc_info=exc)
         http_exc = _editor_error(exc)
         return JSONResponse(status_code=http_exc.status_code, content={"detail": http_exc.detail})
 

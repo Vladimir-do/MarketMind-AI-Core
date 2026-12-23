@@ -6,8 +6,8 @@ import csv
 import hashlib
 import io
 import json
-import zipfile
 from dataclasses import asdict, dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -18,11 +18,10 @@ from app.config import (
     IMPORT_MAX_COLUMNS,
     IMPORT_MAX_FILE_BYTES,
     IMPORT_MAX_ROWS,
-    IMPORT_MAX_ZIP_COMPRESSION_RATIO,
-    IMPORT_MAX_ZIP_UNCOMPRESSED_BYTES,
     IMPORT_PREVIEW_ROWS,
 )
 from app.importers.base import DEFAULT_FIELD_MAPPING
+from app.importers.file_limits import validate_excel_archive, validate_file_bytes
 from app.importers.image_fetcher import resolve_image_url_from_source
 from app.products.schema import UnifiedProduct
 
@@ -126,6 +125,7 @@ def analyze_import_file(
     selected_sheet: str | None = None,
 ) -> ImportPreview:
     _validate_size(size_bytes)
+    validate_file_bytes(path)
     suffix = Path(original_filename).suffix.lower()
     if suffix.removeprefix(".") != file_format:
         raise ValueError("Расширение файла не совпадает с сохранённым форматом")
@@ -167,7 +167,7 @@ def _read_rows_for_preview(preview: ImportPreview) -> list[dict[str, Any]]:
         encoding = "cp1251" if preview.encoding == "windows-1251" else preview.encoding or "utf-8-sig"
         text = path.read_text(encoding=encoding)
         reader = csv.DictReader(io.StringIO(text), delimiter=preview.delimiter or ",")
-        return [dict(row) for row in reader]
+        return [dict(row) for row in islice(reader, IMPORT_MAX_ROWS + 1)]
     return _excel_rows(path, preview.selected_sheet)
 
 
@@ -186,7 +186,7 @@ def _analyze_csv(
     delimiter, delimiter_warning = _detect_delimiter(text)
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
     columns = [str(column or "").strip() for column in (reader.fieldnames or [])]
-    rows = [dict(row) for row in reader]
+    rows = [dict(row) for row in islice(reader, IMPORT_MAX_ROWS + 1)]
     if not columns or (not rows and "\n" not in text):
         raise ValueError("CSV не содержит строк товаров для импорта")
     suggested_mapping = guess_mapping(columns)
@@ -229,9 +229,7 @@ def _analyze_excel(
     duplicate: bool,
     selected_sheet: str | None,
 ) -> ImportPreview:
-    if not zipfile.is_zipfile(path):
-        raise ValueError("Файл не похож на корректный XLSX/XLSM")
-    _validate_zip_safety(path)
+    validate_excel_archive(path)
     workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         sheets = workbook.sheetnames
@@ -273,16 +271,23 @@ def _analyze_excel(
 
 
 def _excel_rows(path: Path, selected_sheet: str | None) -> list[dict[str, Any]]:
+    validate_excel_archive(path)
     workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
     try:
         worksheet = workbook[selected_sheet] if selected_sheet else workbook.active
-        rows_iter = worksheet.iter_rows(values_only=True)
+        if worksheet.max_column is not None and worksheet.max_column > IMPORT_MAX_COLUMNS:
+            raise ValueError("В Excel-файле слишком много колонок")
+        if worksheet.max_row is not None and worksheet.max_row > IMPORT_MAX_ROWS + 1:
+            raise ValueError("В Excel-файле слишком много строк")
+        rows_iter = worksheet.iter_rows(max_col=worksheet.max_column or IMPORT_MAX_COLUMNS, values_only=True)
         header_raw = next(rows_iter, None)
         if not header_raw:
             return []
-        headers = [str(value).strip() if value is not None else f"col_{index}" for index, value in enumerate(header_raw)]
+        headers = [
+            str(value).strip() if value is not None else f"col_{index}" for index, value in enumerate(header_raw)
+        ]
         rows: list[dict[str, Any]] = []
-        for row in rows_iter:
+        for row in islice(rows_iter, IMPORT_MAX_ROWS + 1):
             row_dict = {
                 headers[index]: row[index]
                 for index in range(min(len(headers), len(row)))
@@ -338,7 +343,16 @@ def _row_to_product(
             continue
         text = str(value).strip()
         if len(text) > IMPORT_MAX_CELL_CHARS:
-            errors.append(_error(row_number, column, "cell_too_large", text, "Слишком длинное значение", "Сократите значение в ячейке."))
+            errors.append(
+                _error(
+                    row_number,
+                    column,
+                    "cell_too_large",
+                    text,
+                    "Слишком длинное значение",
+                    "Сократите значение в ячейке.",
+                )
+            )
             continue
         if target.startswith("attribute:"):
             attributes[target.partition(":")[2] or column] = text
@@ -347,7 +361,16 @@ def _row_to_product(
         elif target in {"price", "old_price", "cost"}:
             parsed = _parse_int(text)
             if parsed is None:
-                errors.append(_error(row_number, column, "invalid_number", text, "Ожидалось числовое значение", "Исправьте число или сопоставьте колонку как характеристику."))
+                errors.append(
+                    _error(
+                        row_number,
+                        column,
+                        "invalid_number",
+                        text,
+                        "Ожидалось числовое значение",
+                        "Исправьте число или сопоставьте колонку как характеристику.",
+                    )
+                )
                 fatal_error = True
             else:
                 fields[target] = parsed
@@ -365,7 +388,16 @@ def _row_to_product(
     title = str(fields.get("name") or "").strip()
     sku = str(fields.get("sku") or fields.get("vendor_code") or "").strip()
     if not title:
-        errors.append(_error(row_number, "title", "missing_title", "", "Не найдено название товара", "Сопоставьте колонку с названием или заполните значение."))
+        errors.append(
+            _error(
+                row_number,
+                "title",
+                "missing_title",
+                "",
+                "Не найдено название товара",
+                "Сопоставьте колонку с названием или заполните значение.",
+            )
+        )
         return None, errors
     if fatal_error:
         return None, errors
@@ -438,14 +470,41 @@ def _validate_size(size_bytes: int) -> None:
 def _validate_rows(rows: list[dict[str, Any]]) -> list[ImportCellError]:
     errors: list[ImportCellError] = []
     if len(rows) > IMPORT_MAX_ROWS:
-        errors.append(_error(0, None, "too_many_rows", str(len(rows)), "В файле слишком много строк", "Разделите файл на несколько импортов."))
+        errors.append(
+            _error(
+                0,
+                None,
+                "too_many_rows",
+                str(len(rows)),
+                "В файле слишком много строк",
+                "Разделите файл на несколько импортов.",
+            )
+        )
     for row_index, row in enumerate(rows[:IMPORT_MAX_ROWS], start=2):
         if len(row) > IMPORT_MAX_COLUMNS:
-            errors.append(_error(row_index, None, "too_many_columns", str(len(row)), "В строке слишком много колонок", "Удалите лишние колонки или разделите файл."))
+            errors.append(
+                _error(
+                    row_index,
+                    None,
+                    "too_many_columns",
+                    str(len(row)),
+                    "В строке слишком много колонок",
+                    "Удалите лишние колонки или разделите файл.",
+                )
+            )
         for column, value in row.items():
             text = "" if value is None else str(value)
             if len(text) > IMPORT_MAX_CELL_CHARS:
-                errors.append(_error(row_index, column, "cell_too_large", text, "Слишком длинное значение", "Сократите значение в ячейке."))
+                errors.append(
+                    _error(
+                        row_index,
+                        column,
+                        "cell_too_large",
+                        text,
+                        "Слишком длинное значение",
+                        "Сократите значение в ячейке.",
+                    )
+                )
     return errors
 
 
@@ -455,19 +514,6 @@ def _preview_product_errors(rows: list[dict[str, Any]], mapping: dict[str, str])
         _product, row_errors = _row_to_product(row, mapping, index)
         errors.extend(row_errors)
     return errors
-
-
-def _validate_zip_safety(path: Path) -> None:
-    with zipfile.ZipFile(path) as archive:
-        total_compressed = 0
-        total_uncompressed = 0
-        for info in archive.infolist():
-            total_compressed += max(info.compress_size, 0)
-            total_uncompressed += max(info.file_size, 0)
-        if total_uncompressed > IMPORT_MAX_ZIP_UNCOMPRESSED_BYTES:
-            raise ValueError("Excel-файл слишком большой после распаковки")
-        if total_compressed > 0 and total_uncompressed / total_compressed > IMPORT_MAX_ZIP_COMPRESSION_RATIO:
-            raise ValueError("Excel-файл выглядит как ZIP-bomb и отклонён")
 
 
 def _parse_int(value: str) -> int | None:

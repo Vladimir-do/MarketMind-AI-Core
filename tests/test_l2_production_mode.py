@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 import zipfile
@@ -59,7 +60,13 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
 
         content = f"Название,Цена,Ссылка\n{title},100,https://example.test/{title}\n".encode()
         stored = store_source_file(project_id, filename, content)
-        preview = analyze_import_file(path=stored.absolute_path, original_filename=stored.original_filename, sha256=stored.sha256, size_bytes=stored.size_bytes, file_format=stored.file_format)
+        preview = analyze_import_file(
+            path=stored.absolute_path,
+            original_filename=stored.original_filename,
+            sha256=stored.sha256,
+            size_bytes=stored.size_bytes,
+            file_format=stored.file_format,
+        )
         products, errors = build_products_from_preview(preview, mapping=preview.suggested_mapping)
         self.assertFalse(errors)
         file_record, _ = await ProjectService(self.db).record_source_file(
@@ -74,7 +81,9 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
                 product.source_url or f"https://example.test/{title}/{index}",
                 product.to_dict(),
             )
-            await ProjectService(self.db).link_imported_product(project_id, saved, product, source_file_id=file_record.file_id, source_row_index=index)
+            await ProjectService(self.db).link_imported_product(
+                project_id, saved, product, source_file_id=file_record.file_id, source_row_index=index
+            )
 
     async def test_repeated_work_start_preserves_projects(self):
         project_id = await self._create_project("Persistent")
@@ -98,13 +107,36 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
 
         layout = runtime_layout()
         self.assertEqual(layout.home, self.home)
-        self.assertNotIn("/tmp", layout.home.as_posix())
-        status = await system_status(self.db)
+        # Isolate the platform temp-root in this test: some sandboxed Python
+        # installations use cwd as the last-resort temp directory.
+        with patch("app.runtime_paths.tempfile.gettempdir", return_value=str(self.root / "system-temp")):
+            status = await system_status(self.db)
         self.assertEqual(status["mode"]["mode"], "work")
         self.assertEqual(status["database_backend"], "sqlite")
         self.assertTrue(any(component["technology"].startswith("FastAPI") for component in status["stack"]))
         self.assertTrue(any(check["key"] == "database-backend" for check in status["readiness"]))
-        self.assertFalse([item for item in status["warnings"] if "/tmp" in item])
+        self.assertFalse([item for item in status["warnings"] if "временном каталоге" in item])
+
+    async def test_schema_version_read_always_closes_sqlite_handle(self):
+        from app.runtime_paths import read_schema_version
+
+        # A sqlite3.Connection context manager commits/rolls back but does not
+        # close. An open handle to a DB prevents file deletion on Windows.
+        for has_schema in (True, False):
+            path = self.root / f"schema-{has_schema}.db"
+            connection = sqlite3.connect(path)
+            try:
+                if has_schema:
+                    connection.execute("CREATE TABLE alembic_version (version_num TEXT)")
+                    connection.execute("INSERT INTO alembic_version VALUES ('test-version')")
+                    connection.commit()
+                with patch("app.runtime_paths.sqlite3.connect", return_value=connection):
+                    self.assertEqual(read_schema_version(path), "test-version" if has_schema else "unknown")
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connection.execute("SELECT 1")
+            finally:
+                connection.close()
+            path.unlink()
 
     async def test_backup_checksum_restore_and_protective_copy(self):
         project_id = await self._create_project("Before restore")
@@ -137,7 +169,8 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
         consistent version (old or new), never a partially-overwritten one --
         proving the restore uses a temp-file + os.replace() swap rather than
         an in-place copy onto the live path."""
-        import sqlite3
+        if not hasattr(os, "pread"):
+            self.skipTest("Open-inode atomic swap semantics require POSIX pread")
 
         from app.backups.service import restore_database_backup
 
@@ -147,6 +180,8 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
 
         def _make_sqlite_file(path: Path, marker: str) -> None:
             conn = sqlite3.connect(path)
+            conn.execute("CREATE TABLE products (id, url_hash, url, name, image_url, first_seen, last_check)")
+            conn.execute("CREATE TABLE price_history (id, product_id, price, availability_status, recorded_at)")
             conn.execute(f"CREATE TABLE {marker}(x)")
             conn.commit()
             conn.close()
@@ -182,7 +217,7 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("old_marker", tables)
 
         # No leftover temp file.
-        self.assertFalse((self.root / "atomic_target.db.restore_tmp").exists())
+        self.assertFalse(list(self.root.glob("atomic_target.db.*.restore_tmp")))
 
     async def test_project_archive_contains_only_selected_project_and_no_secrets(self):
         project_a = await self._create_project("Archive A")
@@ -197,10 +232,14 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
         archive = await ProjectArchiveService(self.db).create_project_archive(project_a)
         with zipfile.ZipFile(archive["absolute_path"]) as zip_file:
             names = zip_file.namelist()
-            payload = "\n".join(names) + "\n" + "\n".join(
-                zip_file.read(name).decode("utf-8", errors="ignore")
-                for name in names
-                if name.endswith(".json") or name.endswith(".csv") or name.endswith(".html")
+            payload = (
+                "\n".join(names)
+                + "\n"
+                + "\n".join(
+                    zip_file.read(name).decode("utf-8", errors="ignore")
+                    for name in names
+                    if name.endswith(".json") or name.endswith(".csv") or name.endswith(".html")
+                )
             )
         self.assertIn("manifest.json", names)
         self.assertIn(project_a, payload)
@@ -218,7 +257,7 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
 
         app = create_app()
         app.state.db = self.db
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://testserver") as client:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as client:
             response = await client.post("/projects/does-not-exist/full-archive")
         self.assertEqual(response.status_code, 404)
         self.assertEqual(response.json()["detail"], "Проект не найден")
@@ -241,7 +280,7 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
 
         work_app = create_app()
         work_app.state.db = self.db
-        async with AsyncClient(transport=ASGITransport(app=work_app), base_url="http://testserver") as client:
+        async with AsyncClient(transport=ASGITransport(app=work_app), base_url="http://localhost") as client:
             response = await client.get("/projects")
             self.assertIn("РАБОЧИЙ РЕЖИМ. ДАННЫЕ СОХРАНЯЮТСЯ", response.text)
 
@@ -249,7 +288,7 @@ class L2ProductionModeTests(unittest.IsolatedAsyncioTestCase):
         _, database = reload_app_modules(os.environ["DATABASE_URL"])
         demo_app = create_app()
         demo_app.state.db = self.db
-        async with AsyncClient(transport=ASGITransport(app=demo_app), base_url="http://testserver") as client:
+        async with AsyncClient(transport=ASGITransport(app=demo_app), base_url="http://localhost") as client:
             response = await client.get("/projects")
             self.assertIn("ДЕМОНСТРАЦИОННЫЙ РЕЖИМ. ДАННЫЕ МОГУТ БЫТЬ УДАЛЕНЫ", response.text)
         os.environ["MARKETMIND_MODE"] = "work"

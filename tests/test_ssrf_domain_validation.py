@@ -13,12 +13,26 @@ known marketplace hosts must be accepted.
 import unittest
 
 from app.parsers.funpay import is_funpay_offer_url
+from app.parsers.ozon import OzonParser
 from app.parsers.router import detect_marketplace
 from app.telegram_url_utils import is_supported_marketplace_url
 from app.utils.urls import is_ozon_url, is_wildberries_url, is_yandex_market_url
 
 
 class UrlUtilsDomainMatchingTests(unittest.TestCase):
+    def test_ozon_parser_rejects_malformed_and_nonmarketplace_urls(self):
+        for url in (
+            "https://example.test/ozon.ru",
+            "https://ozon.ru.evil.test/product/123",
+            "https://u:secret@ozon.ru/product/123",
+            "file://ozon.ru/product/123",
+            "//ozon.ru/product/123",
+            "https://ozon.ru:81/product/123",
+            "https://[broken",
+        ):
+            self.assertFalse(OzonParser.can_handle(url), url)
+        self.assertTrue(OzonParser.can_handle("https://www.ozon.ru:443/product/123"))
+
     def test_ozon_accepts_exact_and_subdomain_hosts(self):
         self.assertTrue(is_ozon_url("https://ozon.ru/product/123"))
         self.assertTrue(is_ozon_url("https://www.ozon.ru/product/123"))

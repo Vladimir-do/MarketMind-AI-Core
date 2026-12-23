@@ -1,5 +1,6 @@
 """Tests for intelligence layer integration in the pipeline."""
 
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -29,7 +30,7 @@ class AnalysisPopulatedTests(unittest.TestCase):
 
     def test_analysis_populated_on_import_file(self):
         csv_content = "name,source_id,price\nProduct A,1,100\nProduct B,2,200\n"
-        csv_path = Path("/tmp/test_intel_file.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_intel_file.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
 
         try:
@@ -61,7 +62,7 @@ class BatchAnalysisTests(unittest.TestCase):
 
     def test_batch_analysis_populated_on_import_file(self):
         csv_content = "name,source_id,price\nProduct A,1,100\nProduct B,2,200\n"
-        csv_path = Path("/tmp/test_intel_batch.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_intel_batch.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
 
         try:
@@ -99,7 +100,10 @@ class AnalysisMetadataTests(unittest.TestCase):
 
     def test_top_issues_structure(self):
         product = UnifiedProduct(
-            name="Product X", source_id="1", source_type="csv", price=100,
+            name="Product X",
+            source_id="1",
+            source_type="csv",
+            price=100,
         )
         pipeline = ImportPipeline()
         result = pipeline.run_products([product])
@@ -117,7 +121,10 @@ class FindingsTests(unittest.TestCase):
 
     def test_intelligence_finds_missing_fields(self):
         product = UnifiedProduct(
-            name="Product X", source_id="1", source_type="csv", price=100,
+            name="Product X",
+            source_id="1",
+            source_type="csv",
+            price=100,
         )
         pipeline = ImportPipeline()
         result = pipeline.run_products([product])
@@ -131,7 +138,10 @@ class FindingsTests(unittest.TestCase):
 
     def test_intelligence_finds_missing_brand_and_category(self):
         product = UnifiedProduct(
-            name="Product X", source_id="1", source_type="csv", price=100,
+            name="Product X",
+            source_id="1",
+            source_type="csv",
+            price=100,
         )
         pipeline = ImportPipeline()
         result = pipeline.run_products([product])
@@ -143,7 +153,10 @@ class FindingsTests(unittest.TestCase):
 
     def test_quality_score_reflects_findings(self):
         product = UnifiedProduct(
-            name="Minimal Product", source_id="1", source_type="csv", price=100,
+            name="Minimal Product",
+            source_id="1",
+            source_type="csv",
+            price=100,
         )
         pipeline = ImportPipeline()
         result = pipeline.run_products([product])
@@ -162,7 +175,7 @@ class FullPipelineTests(unittest.TestCase):
 Good Product,123,1000,1500,A detailed description of a great product,BrandX,Electronics
 Bad Product,456,500,800,Short,BRAND,other
 """
-        csv_path = Path("/tmp/test_full_intel.csv")
+        csv_path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "test_full_intel.csv"
         csv_path.write_text(csv_content, encoding="utf-8")
 
         try:

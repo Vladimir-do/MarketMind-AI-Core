@@ -3,6 +3,7 @@ updater.py — Парсинг Озон через Playwright.
 Максимальная маскировка: случайные UA, имитация человека,
 скрытие webdriver, поддержка прокси.
 """
+
 import asyncio
 import contextlib
 import json
@@ -22,6 +23,7 @@ from app.database import Database, PriceHistory
 from app.parsers.alt_sources import fetch_from_alt_sources
 from app.utils.error_research import research_parse_failure
 from app.utils.proxy import mask_proxy_url, proxy_is_reachable
+from app.utils.urls import is_ozon_url
 
 # ── Случайные User-Agent (реальные браузеры) ──────────────────────────────────
 USER_AGENTS = [
@@ -90,6 +92,7 @@ BROWSER_INIT_SCRIPT = """
 
 
 # ── Извлечение данных из HTML ─────────────────────────────────────────────────
+
 
 def _parse_price(text: str) -> int | None:
     digits = re.sub(r"[^\d]", "", text)
@@ -186,7 +189,6 @@ def parse_ozon_api_json(payload: dict, url: str) -> dict | None:
     name_candidates = []
     price = None
     image_url = None
-    out_of_stock = False
 
     name_keys = {"name", "title", "productName", "nameText"}
     price_keys = {"price", "finalPrice", "cardPrice", "currentPrice", "priceWithCard"}
@@ -196,9 +198,6 @@ def parse_ozon_api_json(payload: dict, url: str) -> dict | None:
         for key, value in node.items():
             if isinstance(value, str):
                 text = value.strip()
-                low = text.lower()
-                if "нет в наличии" in low or "закончился" in low or "товар недоступен" in low:
-                    out_of_stock = True
 
                 if key in name_keys and 3 <= len(text) <= 220 and not _is_ozon_blocked_text(text):
                     name_candidates.append(text)
@@ -232,7 +231,19 @@ def parse_ozon_api_json(payload: dict, url: str) -> dict | None:
     if not name:
         return None
 
-    availability = "out_of_stock" if out_of_stock and not price else "in_stock" if price else "out_of_stock"
+    # Price alone is not stock evidence; inspect only product stock widgets.
+    availability = "unknown"
+    widgets = payload.get("widgetStates")
+    if isinstance(widgets, dict):
+        for key, widget in widgets.items():
+            if not any(marker in key.lower() for marker in ("outofstock", "addtocart", "productbutton")):
+                continue
+            text = str(widget).lower()
+            if re.search(r"нет в наличии|товар недоступен|закончился|сообщить о поступлении", text):
+                availability = "out_of_stock"
+                break
+            if re.search(r"\b(в корзину|добавить в корзину|купить)\b", text):
+                availability = "in_stock"
     return {"name": name, "price": price, "availability": availability, "image_url": image_url}
 
 
@@ -252,7 +263,7 @@ def _detect_ozon_html_availability(soup: BeautifulSoup, price: int | None) -> st
     if re.search(r"нет в наличии|товар недоступен|закончился|сообщить о поступлении", stock_text):
         return "out_of_stock"
 
-    return "in_stock" if price else "out_of_stock"
+    return "unknown"
 
 
 def parse_ozon_html(html: str, url: str) -> dict | None:
@@ -301,9 +312,7 @@ def parse_ozon_html(html: str, url: str) -> dict | None:
             break
 
     # Наличие
-    blocked_text = soup.find(string=re.compile(
-        r"доступ ограничен", re.I
-    ))
+    blocked_text = soup.find(string=re.compile(r"доступ ограничен", re.I))
     if blocked_text:
         return None  # страница блокировки
     availability = _detect_ozon_html_availability(soup, price)
@@ -326,6 +335,7 @@ def parse_ozon_html(html: str, url: str) -> dict | None:
 
 
 # ── Ninja браузер ─────────────────────────────────────────────────────────────
+
 
 class OzonUpdater:
     """Парсер Озона через Playwright."""
@@ -405,6 +415,7 @@ class OzonUpdater:
 
     async def __aenter__(self):
         from playwright.async_api import async_playwright
+
         self._pw = await async_playwright().start()
 
         headless_env = os.getenv("OZON_HEADLESS", "").strip()
@@ -450,7 +461,9 @@ class OzonUpdater:
         if self.proxy:
             logger.info("Ozon browser proxy configured: %s", mask_proxy_url(self.proxy))
             if not proxy_is_reachable(self.proxy):
-                logger.warning(f"Прокси недоступен (не слушает порт): {mask_proxy_url(self.proxy)}. Запускаю без прокси.")
+                logger.warning(
+                    f"Прокси недоступен (не слушает порт): {mask_proxy_url(self.proxy)}. Запускаю без прокси."
+                )
                 self.proxy = None
             else:
                 launch_args["proxy"] = {"server": self.proxy}
@@ -466,6 +479,7 @@ class OzonUpdater:
             return
         if not self._pw:
             from playwright.async_api import async_playwright
+
             self._pw = await async_playwright().start()
 
         profile_dir = self._profile_dir or ""
@@ -492,7 +506,9 @@ class OzonUpdater:
             )
         else:
             self._browser = await self._pw.chromium.launch(**launch_args)
-            logger.info(f"🌐 Браузер запущен {'с прокси ' + mask_proxy_url(self.proxy) if self.proxy else '(без прокси)'}")
+            logger.info(
+                f"🌐 Браузер запущен {'с прокси ' + mask_proxy_url(self.proxy) if self.proxy else '(без прокси)'}"
+            )
 
     async def __aexit__(self, *args):
         browser_started = bool(self._context or self._browser)
@@ -563,7 +579,8 @@ class OzonUpdater:
 
             if random.random() < 0.3:
                 import math
-                cx, cy = random.randint(200, vp["width"]-200), random.randint(200, vp["height"]-200)
+
+                cx, cy = random.randint(200, vp["width"] - 200), random.randint(200, vp["height"] - 200)
                 for angle in range(0, 360, 45):
                     rad = math.radians(angle)
                     x = cx + int(20 * math.cos(rad))
@@ -775,9 +792,9 @@ class OzonUpdater:
                         except Exception:
                             t = ""
                         logger.warning(
-                            f"h1/title не появились (попытка {attempt+1}) url={current_url} title_len={len(t)}"
+                            f"h1/title не появились (попытка {attempt + 1}) url={current_url} title_len={len(t)}"
                         )
-                        await self._dump_debug(page, f"ozon_no_title_{attempt+1}")
+                        await self._dump_debug(page, f"ozon_no_title_{attempt + 1}")
                         await self._wait_for_network(3, 6)
                         continue
 
@@ -796,9 +813,9 @@ class OzonUpdater:
                         incident = _extract_ozon_incident_id(html)
                         suffix = f" incident={incident}" if incident else ""
                         logger.warning(
-                            f"Блокировка Ozon/abt-challenge на попытке {attempt+1}/{RETRY_ATTEMPTS}{suffix}"
+                            f"Блокировка Ozon/abt-challenge на попытке {attempt + 1}/{RETRY_ATTEMPTS}{suffix}"
                         )
-                        await self._dump_debug(page, f"ozon_blocked_{attempt+1}")
+                        await self._dump_debug(page, f"ozon_blocked_{attempt + 1}")
                         if attempt + 1 < RETRY_ATTEMPTS:
                             await self._wait_for_network(15, 30)
                             continue
@@ -821,9 +838,9 @@ class OzonUpdater:
                     return html
 
                 except Exception as e:
-                    logger.warning(f"Попытка {attempt+1}/{RETRY_ATTEMPTS} ошибка: {e}")
-                    await self._dump_debug(page, f"ozon_exception_{attempt+1}")
-                    base_delay = 5 * (2 ** attempt)
+                    logger.warning(f"Попытка {attempt + 1}/{RETRY_ATTEMPTS} ошибка: {e}")
+                    await self._dump_debug(page, f"ozon_exception_{attempt + 1}")
+                    base_delay = 5 * (2**attempt)
                     await self._wait_for_network(base_delay, base_delay * 2)
 
             await self._record_attempt(
@@ -843,6 +860,9 @@ class OzonUpdater:
 
     async def process_url(self, url: str, product_id: int | None = None) -> dict | None:
         """Загружает и парсит одну страницу товара."""
+        if not is_ozon_url(url):
+            logger.warning("Ozon updater: недопустимый URL")
+            return None
         self._current_product_id = product_id
         decision = await self._recommend_strategy("ozon", url)
         if decision.get("skip"):
@@ -989,10 +1009,7 @@ class OzonUpdater:
                 added += 1
                 if callback:
                     icon = "✅" if data["availability"] == "in_stock" else "❌"
-                    await callback(
-                        f"{icon} <b>{data['name'][:60]}</b>\n"
-                        f"💰 {data['price']} ₽ | {data['availability']}"
-                    )
+                    await callback(f"{icon} <b>{data['name'][:60]}</b>\n💰 {data['price']} ₽ | {data['availability']}")
             else:
                 if callback:
                     await callback(f"⚠️ Не удалось получить данные (Озон заблокировал):\n{url}")
@@ -1002,46 +1019,51 @@ class OzonUpdater:
 
     async def update_all(self, callback=None) -> tuple[int, list[dict]]:
         """Обновляет цены всех товаров из БД."""
-        products = [p for p in await self.db.get_all_products() if "ozon.ru" in p.url]
+        products = [p for p in await self.db.get_all_products() if is_ozon_url(p.url)]
         logger.info(f"Обновляем {len(products)} товаров")
         updated = 0
         changes = []
 
         for i, product in enumerate(products, 1):
             logger.info(f"[{i}/{len(products)}] {product.name}")
+            failure: Exception | None = None
             try:
                 data = await self.process_url(product.url, product_id=product.id)
             except Exception as e:
-                # A single product's browser/session failure (e.g. Playwright
-                # crashed) must not abort the rest of the batch -- fall back
-                # to the existing "no data" handling below instead of
-                # letting the exception propagate out of update_all() and
-                # silently drop every remaining product in this run.
-                logger.error(f"update_all: ошибка на {product.url}: {e}")
+                # A local fetch failure is not evidence of marketplace blocking.
+                failure = e
                 data = None
 
             if data:
                 _, price_changed = await self.db.save_product(product.url, data)
                 updated += 1
                 if price_changed:
-                    changes.append({
-                        "name": data["name"],
-                        "price": data["price"],
-                        "availability": data["availability"],
-                        "url": product.url,
-                    })
+                    changes.append(
+                        {
+                            "name": data["name"],
+                            "price": data["price"],
+                            "availability": data["availability"],
+                            "url": product.url,
+                        }
+                    )
                 if callback:
                     icon = "✅" if data["availability"] == "in_stock" else "❌"
                     await callback(f"{icon} {data['name'][:50]}: {data['price']} ₽")
+            elif failure is not None:
+                logger.error(f"update_all: ошибка на {product.url}: {failure}")
+                if callback:
+                    await callback(f"⚠️ Ошибка при обновлении {product.name[:50]}: {type(failure).__name__}")
             else:
                 last = await self.db.get_last_price(product.id)
                 if not last or last.availability_status != "blocked":
                     async with self.db.session() as s:
-                        s.add(PriceHistory(
-                            product_id=product.id,
-                            price=None,
-                            availability_status="blocked",
-                        ))
+                        s.add(
+                            PriceHistory(
+                                product_id=product.id,
+                                price=None,
+                                availability_status="blocked",
+                            )
+                        )
                         await s.commit()
                 logger.warning(f"Временно недоступен (blocked): {product.url}")
                 if callback:

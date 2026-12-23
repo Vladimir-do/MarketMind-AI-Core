@@ -1,6 +1,7 @@
 """
 worker.py - orchestration for marketplace parsing from bot commands.
 """
+
 import asyncio
 
 from app.config import PROXY, logger
@@ -19,10 +20,7 @@ async def _wait_marketplace_window(marketplace: str, notify) -> None:
     if resilience.is_open(marketplace):
         remaining = resilience.cooldown_remaining(marketplace)
         mins = max(1, remaining // 60)
-        await notify(
-            f"{marketplace.title()} cooldown: {mins} мин. "
-            "Жду окно, чтобы не усугублять блокировку."
-        )
+        await notify(f"{marketplace.title()} cooldown: {mins} мин. Жду окно, чтобы не усугублять блокировку.")
         await asyncio.sleep(max(1, remaining))
     await resilience.wait_rate_limit(marketplace)
 
@@ -31,10 +29,7 @@ async def _mark_block_and_alert(marketplace: str, notify) -> None:
     cooldown_sec = resilience.mark_block(marketplace)
     if cooldown_sec and resilience.should_emit_open_alert(marketplace):
         mins = max(1, cooldown_sec // 60)
-        await notify(
-            f"{marketplace.title()} ушел в защиту. "
-            f"Circuit breaker открыт на {mins} мин."
-        )
+        await notify(f"{marketplace.title()} ушел в защиту. Circuit breaker открыт на {mins} мин.")
 
 
 async def worker_add_urls(db: Database, urls: list[str], notify, proxy: str = None) -> str:
@@ -208,6 +203,7 @@ async def worker_update_all(db: Database, notify, proxy: str = None) -> str:
                         logger.debug("Telemetry write skipped", exc_info=True)
                     return updated, changes
                 try:
+
                     async def record_wb_attempt(**kwargs):
                         await db.record_scrape_attempt(product_id=product.id, **kwargs)
 
@@ -219,12 +215,14 @@ async def worker_update_all(db: Database, notify, proxy: str = None) -> str:
                         updated = 1
                         resilience.mark_success("wildberries")
                         if price_changed:
-                            changes.append({
-                                "name": data.name,
-                                "price": data.price,
-                                "availability": data.availability,
-                                "marketplace": "wildberries",
-                            })
+                            changes.append(
+                                {
+                                    "name": data.name,
+                                    "price": data.price,
+                                    "availability": data.availability,
+                                    "marketplace": "wildberries",
+                                }
+                            )
                             await notify(f"WB {data.name[:50]}: {data.price} RUB")
                     else:
                         await _mark_block_and_alert("wildberries", notify)
@@ -319,6 +317,7 @@ async def worker_update_all(db: Database, notify, proxy: str = None) -> str:
                         logger.debug("Telemetry write skipped", exc_info=True)
                     return updated, changes
                 try:
+
                     async def record_attempt(**kwargs):
                         await db.record_scrape_attempt(product_id=product.id, **kwargs)
 
@@ -330,12 +329,14 @@ async def worker_update_all(db: Database, notify, proxy: str = None) -> str:
                         updated = 1
                         resilience.mark_success("yandex_market")
                         if price_changed:
-                            changes.append({
-                                "name": data.name,
-                                "price": data.price,
-                                "availability": data.availability,
-                                "marketplace": "yandex_market",
-                            })
+                            changes.append(
+                                {
+                                    "name": data.name,
+                                    "price": data.price,
+                                    "availability": data.availability,
+                                    "marketplace": "yandex_market",
+                                }
+                            )
                             await notify(f"Yandex Market {data.name[:50]}: {data.price} RUB")
                     else:
                         await _mark_block_and_alert("yandex_market", notify)
@@ -359,7 +360,9 @@ async def worker_update_all(db: Database, notify, proxy: str = None) -> str:
         return updated, changes
 
     results = await asyncio.gather(
-        update_wildberries(), update_ozon(), update_yandex_market(),
+        update_wildberries(),
+        update_ozon(),
+        update_yandex_market(),
         return_exceptions=True,
     )
     processed = []

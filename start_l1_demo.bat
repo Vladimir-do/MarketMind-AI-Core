@@ -10,6 +10,6 @@ if exist ".venv\Scripts\python.exe" (
 )
 
 echo Запускаю MarketMind AI L1.1 demo...
-%PYTHON% START_L1_DEMO.py
+"%PYTHON%" START_L1_DEMO.py
 
 pause

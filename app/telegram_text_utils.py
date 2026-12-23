@@ -19,7 +19,12 @@ def _is_vague_product_reference(payload: str) -> bool:
     normalized = re.sub(r"\s+", " ", (payload or "").strip().lower())
     normalized = re.sub(r"\b(?:цена|стоимость|за|по)\s*[\d\s]{1,8}\s*(?:₽|руб\.?|р\.?)?", "", normalized)
     normalized = re.sub(r"\s+", " ", normalized).strip()
-    return bool(re.fullmatch(r"(?:мо[йяе]|моего|мою|мой|этот|эта|это|эту|данный|данную|данное|тот|та|то|его|её|ее)(?:\s+товар\w*)?", normalized))
+    return bool(
+        re.fullmatch(
+            r"(?:мо[йяе]|моего|мою|мой|этот|эта|это|эту|данный|данную|данное|тот|та|то|его|её|ее)(?:\s+товар\w*)?",
+            normalized,
+        )
+    )
 
 
 def _mentions_card(text: str) -> bool:
@@ -36,7 +41,13 @@ def _is_meta_task_instruction(text: str) -> bool:
 
 
 def _mentions_wildberries(text: str) -> bool:
-    return bool(re.search(r"(wildberries\.ru|wb\.ru|wildberries|(?<![a-zа-я0-9])wb(?![a-zа-я0-9])|вайлдберриз|\bвб\b)", text or "", flags=re.I))
+    return bool(
+        re.search(
+            r"(wildberries\.ru|wb\.ru|wildberries|(?<![a-zа-я0-9])wb(?![a-zа-я0-9])|вайлдберриз|\bвб\b)",
+            text or "",
+            flags=re.I,
+        )
+    )
 
 
 def _clean_marketplace_search_query(text: str) -> str:
@@ -205,7 +216,17 @@ def _is_training_protocol_fragment(text: str) -> bool:
         "почему ты так решил",
     }:
         return True
-    protocol_tokens = {"status", "warnings", "task_type", "page_structure", "confidence", "intent", "action", "url", "http_status"}
+    protocol_tokens = {
+        "status",
+        "warnings",
+        "task_type",
+        "page_structure",
+        "confidence",
+        "intent",
+        "action",
+        "url",
+        "http_status",
+    }
     if re.search(r"[а-яё]", raw, flags=re.I):
         return False
     tokens = set(re.findall(r"[a-z_]+", raw))

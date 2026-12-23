@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from app.ai_recommendation.db_approval import DatabaseApprovalQueue
 from app.backups.service import BackupError, create_database_backup, restore_database_backup
 from app.database import Database
 from app.runtime_paths import list_backups, runtime_layout, system_status
@@ -40,20 +41,18 @@ async def create_backup(request: Request):
 async def restore_backup(backup_name: str, request: Request):
     form = await request.form()
     try:
-        # Restore the file first, before touching request.app.state.db or
-        # disposing the current engine. If restore_database_backup() raises
-        # anything (BackupError, or e.g. OSError/sqlite3.Error from a
-        # corrupted backup file or a full disk), the app must keep running
-        # on the untouched current_db -- swapping/disposing first would
-        # leave app.state.db pointing at a disposed engine, breaking every
-        # subsequent request across the whole app until a process restart.
-        restore_database_backup(backup_name, confirmation=str(form.get("confirmation") or ""))
+        # The Web boundary excludes concurrent requests and background tasks.
+        # Release pooled SQLite handles before the atomic file swap (Windows
+        # cannot replace an open DB). SQLAlchemy's disposed engine can reopen
+        # its pool on failure, so preserve the current app state until success.
         current_db = request.app.state.db
+        if hasattr(current_db, "_engine"):
+            await current_db._engine.dispose()
+        restore_database_backup(backup_name, confirmation=str(form.get("confirmation") or ""))
         new_db = Database()
         await new_db.init()
         request.app.state.db = new_db
-        if hasattr(current_db, "_engine"):
-            await current_db._engine.dispose()
+        request.app.state.ai_queue = DatabaseApprovalQueue(new_db)
     except BackupError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return RedirectResponse("/system", status_code=status.HTTP_303_SEE_OTHER)

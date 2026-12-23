@@ -5,6 +5,7 @@ import unittest
 from app.universal_parsing_core import Router, UniversalHtmlParser
 from app.universal_parsing_core.algorithms.confidence import calculate_confidence
 from app.universal_parsing_core.algorithms.page_structure_detector import detect_page_structure
+from app.universal_parsing_core.algorithms.price_extractor import extract_price_candidates
 from app.universal_parsing_core.exporters import export_csv, export_json
 from app.universal_parsing_core.schemas.normalized_entity import NormalizedEntity
 from app.universal_parsing_core.schemas.page_structure import PageStructure
@@ -13,6 +14,25 @@ from app.universal_parsing_core.schemas.task_type import TaskType
 
 
 class UniversalHtmlParserTests(unittest.TestCase):
+    def test_localized_prices_and_line_boundaries(self):
+        candidates = extract_price_candidates("$1,299.50\n1.299,50 EUR\n1 299 ₽.\n-50 ₽")
+        self.assertEqual([(p.value, p.currency) for p in candidates], [(1299.5, "USD"), (1299.5, "EUR"), (1299, "RUB")])
+
+    def test_reads_structured_product_without_visible_text(self):
+        html = """
+        <script type="application/ld+json">
+          {"@graph": [{"@type": "Product", "name": "Product example",
+            "url": "/item", "offers": {"price": "1.299,50", "priceCurrency": "EUR"}}]}
+        </script>
+        """
+        result = UniversalHtmlParser().parse("https://example.com/catalog", html=html)
+        self.assertTrue(result.success)
+        self.assertEqual(result.page_structure, PageStructure.SINGLE)
+        self.assertEqual(result.entities[0].price, 1299.5)
+        self.assertEqual(result.entities[0].source, "jsonld")
+        self.assertEqual(result.entities[0].url, "https://example.com/item")
+        self.assertEqual(result.entities[0].attributes["currency"], "EUR")
+
     def test_extracts_price_entity_from_inline_html(self):
         html = """
         <html>

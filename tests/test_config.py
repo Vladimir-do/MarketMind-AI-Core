@@ -179,22 +179,67 @@ class ConfigTests(unittest.TestCase):
 
 
 class RuntimePathConfigTests(unittest.TestCase):
+    def test_runtime_directory_failure_is_not_silently_redirected(self):
+        import app.config as config
+
+        with (
+            patch.dict("os.environ", {"MARKETMIND_DATA_DIR": "", "MARKETMIND_HOME": ""}, clear=False),
+            patch.object(config, "_is_writable_dir", return_value=False),
+            self.assertRaisesRegex(RuntimeError, "неожиданном временном каталоге"),
+        ):
+            config._runtime_data_dir()
+
+    def test_runtime_directory_uses_explicit_writable_override(self):
+        import app.config as config
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                "os.environ",
+                {"MARKETMIND_DATA_DIR": "", "MARKETMIND_HOME": tmp},
+                clear=False,
+            ),
+        ):
+            self.assertEqual(config._runtime_data_dir(), Path(tmp))
+
     def test_marketmind_home_is_preferred_runtime_root(self):
         import app.config as config
 
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(
-            "os.environ",
-            {"MARKETMIND_HOME": tmp, "MARKETMIND_DATA_DIR": ""},
-            clear=False,
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(
+                "os.environ",
+                {"MARKETMIND_HOME": tmp, "MARKETMIND_DATA_DIR": ""},
+                clear=False,
+            ),
         ):
             self.assertEqual(config._runtime_data_dir(), Path(tmp))
+
+    def test_blank_log_file_uses_runtime_logs(self):
+        import importlib
+
+        import app.config as config
+
+        try:
+            with (
+                tempfile.TemporaryDirectory() as tmp,
+                patch.dict("os.environ", {"MARKETMIND_HOME": tmp, "MARKETMIND_DATA_DIR": "", "LOG_FILE": ""}),
+            ):
+                reloaded = importlib.reload(config)
+                self.assertEqual(Path(reloaded.LOG_FILE), Path(tmp) / "logs" / "parser.log")
+        finally:
+            importlib.reload(config)
 
     def test_legacy_data_dir_overrides_marketmind_home(self):
         import app.config as config
 
-        with tempfile.TemporaryDirectory() as tmp_home, tempfile.TemporaryDirectory() as tmp_data, patch.dict(
-            "os.environ",
-            {"MARKETMIND_HOME": tmp_home, "MARKETMIND_DATA_DIR": tmp_data},
-            clear=False,
+        with (
+            tempfile.TemporaryDirectory() as tmp_home,
+            tempfile.TemporaryDirectory() as tmp_data,
+            patch.dict(
+                "os.environ",
+                {"MARKETMIND_HOME": tmp_home, "MARKETMIND_DATA_DIR": tmp_data},
+                clear=False,
+            ),
         ):
             self.assertEqual(config._runtime_data_dir(), Path(tmp_data))

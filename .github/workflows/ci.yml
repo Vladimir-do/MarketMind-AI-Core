@@ -14,25 +14,55 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install ruff mypy
+      - run: python -m pip install ruff==0.17.8
       - run: ruff check .
       - run: ruff format --check .
+      - run: python project_skills/validate_skills.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --prefix frontend --ignore-scripts --no-audit --no-fund
+      - run: npm run build --prefix frontend
+      - run: git diff --exit-code -- app/web/static/vendor
 
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m pip check
+      - run: python -m pytest tests/ -v --tb=short
+
+  dependency-audit:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.11"
-          cache: pip
-      - run: pip install -r requirements.txt
-      - run: pip install pytest pytest-asyncio
-      - run: pytest tests/ -v --tb=short
+          python-version: "3.12"
+      - run: python -m pip install pip-audit==2.9.0
+      - run: python -m pip_audit -r requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm audit --prefix frontend
 
   build:
     runs-on: ubuntu-latest
-    needs: [lint, test]
+    needs: [lint, test, dependency-audit]
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -40,6 +70,55 @@ jobs:
         with:
           context: .
           push: false
+          load: true
           tags: marketmind:ci-${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Smoke test local Web inside container
+        shell: bash
+        run: |
+          set -euo pipefail
+          container=$(docker run -d --network none marketmind:ci-${{ github.sha }} python -m app.main --web --host 127.0.0.1 --port 8000)
+          trap 'docker logs "$container"; docker rm -f "$container" >/dev/null' EXIT
+          for attempt in $(seq 1 60); do
+            if docker exec "$container" python -c "import urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/projects', timeout=2); assert r.status == 200"; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1
+
+  local-release:
+    name: local-release (${{ matrix.os }}, Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "${{ matrix.python }}"
+          cache: pip
+      - name: Build and verify committed source ZIP
+        run: python scripts/build_local_release.py --output release-artifacts
+      - name: Extract release (without Git or inherited runtime)
+        run: python -c "import pathlib, shutil; shutil.unpack_archive(next(pathlib.Path('release-artifacts').glob('*.zip')), 'release-extracted')"
+      - name: Install into clean local virtual environment
+        working-directory: release-extracted/MarketMind-AI-Core
+        run: python scripts/install_local.py
+      - name: Exercise native startup, restart and backup
+        working-directory: release-extracted/MarketMind-AI-Core
+        run: python scripts/local_release_smoke.py
+      - name: Record actual resolved dependency versions
+        working-directory: release-extracted/MarketMind-AI-Core
+        run: python -c "import os, pathlib, subprocess; p=pathlib.Path('.venv')/('Scripts/python.exe' if os.name=='nt' else 'bin/python'); pathlib.Path('../../release-artifacts/resolved-dependencies.txt').write_bytes(subprocess.check_output([str(p), '-m', 'pip', 'freeze', '--all']))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: marketmind-local-${{ matrix.os }}-py${{ matrix.python }}
+          path: release-artifacts/
+          if-no-files-found: error
+          retention-days: 30
