@@ -294,6 +294,17 @@ class TestFactory(unittest.TestCase):
     def test_claude_model_override(self):
         self.assertEqual(create_configured_provider().model, "custom-model")
 
+    def test_supported_default_and_override_for_other_cloud_providers(self):
+        for provider, env, model in (
+            ("grok", "GROK_MODEL", "grok-4.7"),
+            ("gemini", "GEMINI_MODEL", "gemini-3.5-flash-lite"),
+            ("groq", "GROQ_MODEL", "openai/gpt-oss-120b"),
+        ):
+            with self.subTest(provider=provider), patch.dict("os.environ", {"AI_PROVIDER": provider, env: " "}):
+                self.assertEqual(create_configured_provider().model, model)
+                with patch.dict("os.environ", {env: "custom-model"}):
+                    self.assertEqual(create_configured_provider().model, "custom-model")
+
     def test_create_configured_provider_default_matches_config_ai_provider_default(self):
         """When AI_PROVIDER is unset, the factory's hardcoded default must
         match app.config.AI_PROVIDER's hardcoded default ("grok"), not

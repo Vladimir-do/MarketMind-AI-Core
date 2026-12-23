@@ -193,6 +193,10 @@ Telegram polling requires `BOT_TOKEN` and your explicit `ADMIN_IDS`.
 Cloud AI providers are optional; AI suggestions require operator approval.
 For Claude, set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and optionally
 `ANTHROPIC_MODEL`; both AI paths default to `claude-haiku-4-5-20251001`.
+The other built-in defaults are `grok-4.7`, `gemini-3.5-flash-lite` and
+`openai/gpt-oss-120b` (Groq), with `GROK_MODEL`, `GEMINI_MODEL` and
+`GROQ_MODEL` overrides. Provider availability, prices and limits vary; verify
+your account's access before making paid requests.
 
 Runtime data is separate from the repository's code: by default the launchers
 use `runtime/`; `MARKETMIND_HOME` selects a different root, with a nonempty

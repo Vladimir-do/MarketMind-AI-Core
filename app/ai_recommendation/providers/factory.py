@@ -8,6 +8,7 @@ import os
 from typing import TYPE_CHECKING
 
 from app.ai_recommendation.providers.anthropic_provider import DEFAULT_ANTHROPIC_MODEL, AnthropicProvider
+from app.ai_recommendation.providers.models import DEFAULT_GEMINI_MODEL, DEFAULT_GROK_MODEL, DEFAULT_GROQ_MODEL
 from app.ai_recommendation.providers.ollama_provider import OllamaProvider
 from app.ai_recommendation.providers.openai_compatible import OpenAICompatibleProvider
 
@@ -34,9 +35,9 @@ _PROVIDER_MODELS: dict[ProviderType, str] = {
     ProviderType.mimo: "mimo-auto",
     ProviderType.ollama: "llama3",
     ProviderType.claude: DEFAULT_ANTHROPIC_MODEL,
-    ProviderType.grok: "grok-1",
-    ProviderType.gemini: "gemini-2.5-flash",
-    ProviderType.groq: "openai/gpt-oss-120b",
+    ProviderType.grok: DEFAULT_GROK_MODEL,
+    ProviderType.gemini: DEFAULT_GEMINI_MODEL,
+    ProviderType.groq: DEFAULT_GROQ_MODEL,
 }
 
 _PROVIDER_KEYS: dict[ProviderType, str] = {
@@ -112,7 +113,7 @@ def create_configured_provider() -> BaseAIProvider:
         "groq": "GROQ_MODEL",
     }
     model_env = model_env_map.get(ptype.value, "")
-    model = os.getenv(model_env, "") if model_env else ""
+    model = os.getenv(model_env, "").strip() if model_env else ""
 
     kwargs: dict[str, object] = {}
     if model:

@@ -1,9 +1,11 @@
 import json
 import os
 import ssl
+from urllib.parse import quote
 
 import aiohttp
 
+from app.ai_recommendation.providers.models import DEFAULT_GEMINI_MODEL, DEFAULT_GROK_MODEL, DEFAULT_GROQ_MODEL
 from app.config import AI_PROVIDER, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROK_API_KEY, GROQ_API_KEY, logger
 
 DEFAULT_SYSTEM_PROMPT = "Ты эксперт по анализу цен на маркетплейсах. Отвечай кратко, по делу, на русском языке."
@@ -86,7 +88,7 @@ async def _ask_grok(prompt: str, *, system: str, max_tokens: int) -> str:
             "Content-Type": "application/json",
         }
         payload = {
-            "model": "grok-3-mini",
+            "model": os.getenv("GROK_MODEL", "").strip() or DEFAULT_GROK_MODEL,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
@@ -128,7 +130,7 @@ async def _ask_groq(prompt: str, *, system: str, max_tokens: int) -> str:
             "Content-Type": "application/json",
         }
         payload = {
-            "model": os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
+            "model": os.getenv("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
@@ -178,7 +180,8 @@ async def _ask_gemini(prompt: str, *, system: str, max_tokens: int) -> str:
             },
         }
         headers["x-goog-api-key"] = GEMINI_API_KEY
-        url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
+        model = quote(os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL, safe="")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         async with aiohttp.ClientSession(headers=headers) as session:  # noqa: SIM117
             async with session.post(
                 url,

@@ -87,6 +87,45 @@ class AiClientTests(unittest.IsolatedAsyncioTestCase):
         provider.assert_called_once_with(api_key="sk-test", model="custom-model")
         provider.return_value.complete.assert_awaited_once_with("hello", system="system", max_tokens=10)
 
+    async def test_cloud_model_defaults_and_overrides_match_recommendation_factory(self):
+        class FakeResponse:
+            status = 200
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return False
+
+            async def json(self, content_type=None):
+                return {"choices": [{"message": {"content": "ok"}}]}
+
+            async def text(self):
+                return '{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}'
+
+        for provider, env, model in (
+            ("grok", "GROK_MODEL", "grok-4.7"),
+            ("groq", "GROQ_MODEL", "openai/gpt-oss-120b"),
+            ("gemini", "GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        ):
+            for configured in ("", "custom-model"):
+                session = MagicMock()
+                session.__aenter__ = AsyncMock(return_value=session)
+                session.__aexit__ = AsyncMock(return_value=False)
+                session.post.return_value = FakeResponse()
+                with (
+                    self.subTest(provider=provider, configured=configured),
+                    patch.dict("os.environ", {env: configured}),
+                    patch.object(ai_client, f"{provider.upper()}_API_KEY", "fake-key"),
+                    patch.object(ai_client.aiohttp, "ClientSession", return_value=session),
+                ):
+                    result = await getattr(ai_client, f"_ask_{provider}")("hello", system="system", max_tokens=10)
+                self.assertEqual(result, "ok")
+                if provider == "gemini":
+                    self.assertIn(f"/{configured or model}:generateContent", session.post.call_args.args[0])
+                else:
+                    self.assertEqual(session.post.call_args.kwargs["json"]["model"], configured or model)
+
     async def test_grok_string_error_payload_does_not_crash(self):
         class FakeResponse:
             status = 400
