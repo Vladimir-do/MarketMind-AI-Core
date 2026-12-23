@@ -192,13 +192,12 @@ class RuntimePathConfigTests(unittest.TestCase):
     def test_runtime_directory_uses_explicit_writable_override(self):
         import app.config as config
 
-        with tempfile.TemporaryDirectory() as tmp:
-            with patch.dict(
-                "os.environ",
-                {"MARKETMIND_DATA_DIR": "", "MARKETMIND_HOME": tmp},
-                clear=False,
-            ):
-                self.assertEqual(config._runtime_data_dir(), Path(tmp))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "os.environ",
+            {"MARKETMIND_DATA_DIR": "", "MARKETMIND_HOME": tmp},
+            clear=False,
+        ):
+            self.assertEqual(config._runtime_data_dir(), Path(tmp))
 
     def test_marketmind_home_is_preferred_runtime_root(self):
         import app.config as config
