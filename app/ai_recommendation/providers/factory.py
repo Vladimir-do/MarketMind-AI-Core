@@ -7,6 +7,7 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
+from app.ai_recommendation.providers.anthropic_provider import AnthropicProvider
 from app.ai_recommendation.providers.ollama_provider import OllamaProvider
 from app.ai_recommendation.providers.openai_compatible import OpenAICompatibleProvider
 
@@ -52,13 +53,20 @@ _PROVIDER_BASE_URLS: dict[ProviderType, str] = {
     ProviderType.grok: "https://api.x.ai/v1",
     ProviderType.gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
     ProviderType.groq: "https://api.groq.com/openai/v1",
-    # Anthropic's OpenAI-compatible endpoint (POST {base_url}/chat/completions).
-    ProviderType.claude: "https://api.anthropic.com/v1",
 }
 
 
 def create_provider(provider_type: ProviderType, **kwargs) -> BaseAIProvider:
     """Create a provider by type.  Keyword args override defaults."""
+    if provider_type is ProviderType.claude:
+        api_key = kwargs.get("api_key", "") or os.getenv("ANTHROPIC_API_KEY", "")
+        return AnthropicProvider(
+            api_key=api_key,
+            model=kwargs.get("model", _PROVIDER_MODELS[ProviderType.claude]),
+            base_url=kwargs.get("base_url", "https://api.anthropic.com"),
+            timeout=kwargs.get("timeout", 60.0),
+        )
+
     if provider_type is ProviderType.ollama:
         return OllamaProvider(
             model=kwargs.get("model", _PROVIDER_MODELS[ProviderType.ollama]),
