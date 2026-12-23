@@ -1,6 +1,5 @@
 import logging
 import os
-import tempfile
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import urlparse
@@ -83,12 +82,13 @@ def _runtime_data_dir() -> Path:
     else:
         preferred = PROJECT_ROOT / "runtime"
 
-    if _is_writable_dir(preferred):
-        return preferred
-
-    fallback = Path(tempfile.gettempdir()) / "marketmind" / "runtime"
-    fallback.mkdir(parents=True, exist_ok=True)
-    return fallback
+    if not _is_writable_dir(preferred):
+        raise RuntimeError(
+            "Каталог данных MarketMind недоступен для записи: "
+            f"{preferred}. Укажите доступный MARKETMIND_HOME или MARKETMIND_DATA_DIR. "
+            "Приложение остановлено, чтобы не сохранять данные в неожиданном временном каталоге."
+        )
+    return preferred
 
 
 # ── Telegram ──────────────────────────────────────────────────────────────────
