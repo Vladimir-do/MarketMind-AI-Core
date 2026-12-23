@@ -43,6 +43,7 @@
 - Выходной результат: типизированные константы/Settings и подготовленные директории.
 - Пошаговый алгоритм: загрузить `.env`; прочитать переменные; применить дефолты; провалидировать обязательные значения; нормализовать пути; создать директории для БД/кэшей; экспортировать настройки как константы или cached settings.
 - Правила качества: не хранить секреты в коде; давать безопасные дефолты; явно падать при отсутствии обязательных токенов; приводить типы сразу; держать `.env.example` только с плейсхолдерами и прогонять его через secret-scan перед публикацией.
+- Release runtime lesson: all launchers must use the app's configuration resolver (nonempty MARKETMIND_DATA_DIR > MARKETMIND_HOME > runtime, including .env) rather than export competing defaults. Blank LOG_FILE uses the runtime default; test paths with spaces and different HOME/DATA_DIR. Abort mutations when startup backup fails and propagate scheduled Bash pipeline errors through tee.
 - Типичные ошибки: пустой `BOT_TOKEN`; относительный путь SQLite из неправильной рабочей директории; placeholder proxy принят как рабочий.
 - Антипаттерны: читать `os.getenv` хаотично в каждом модуле; silently игнорировать обязательные ключи.
 - Production рекомендации: Pydantic Settings для всех проектов, secret manager, разные `.env` для dev/prod, валидация URL/proxy.
@@ -541,6 +542,7 @@ async def guarded_fetch(marketplace: str, fetch):
 - Выходной результат: text response или human-readable AI error.
 - Пошаговый алгоритм: определить provider; проверить ключ; собрать payload; вызвать provider SDK/HTTP; обработать error response; вернуть content.
 - Правила качества: единый интерфейс; timeout; temperature controlled; не бросать secrets в logs.
+- Provider contract lesson: native Claude uses Messages API and multi-block response parsing; keep model defaults consistent in legacy/recommendation paths, verify retirement notices, allow explicit nonblank model overrides, preserve HTTP status on malformed error bodies and redact the key. Test with response/session mocks, never live paid requests in default tests.
 - Типичные ошибки: provider выбран, но ключ пустой; структура ответа изменилась; нет timeout.
 - Антипаттерны: вызывать API напрямую из каждого business module.
 - Production рекомендации: retry/backoff, token accounting, schema validation, tracing.
@@ -1086,6 +1088,7 @@ async def self_heal(task: str):
 - Выходной результат: robust parser implementation or review plan with normalized `ProductData`, explicit source/status, fallback behavior, block classification and focused tests.
 - Пошаговый алгоритм: route marketplace centrally; prefer API/embedded JSON/JSON-LD before visual selectors; extract product id/title/price/availability/image in layers; normalize values; classify failures; record scrape attempts; add regression tests and safe live smoke checks when needed.
 - Правила качества: fallbacks must be visible; parser failure must not become fake product data; browser fallback is not the default fast path; anti-bot/network errors must be classified separately; each live bug should become a measurable test or pending skill proposal.
+- Generic HTML lesson: prefer JSON-LD Product/graph before visual text, normalize grouped decimal prices without accepting malformed ranges or negatives, and never infer stock from a price. Remote arbitrary HTML fetches require vetted public DNS addresses, pinned sockets, TLS hostname verification, validated redirects, no cross-origin caller credentials and bounded bodies; keep local/private inputs as explicit HTML fixtures.
 - Типичные ошибки: selector soup; raw dicts leaking out of parsers; broad exception handling without telemetry; saving guessed data; confusing out-of-stock with parse failure; retrying blocked URLs without adaptive cooldown.
 - Антипаттерны: hardcoded sleeps instead of strategy decisions; marketplace if/else outside router; one CSS class as the only extraction path; declaring blocked before trying real product extraction.
 - Production рекомендации: keep minimal fixtures per marketplace, track source-specific success rate, add parser contract tests for every marketplace and run live smoke checks against safe URLs before release.
@@ -1119,6 +1122,7 @@ async def self_heal(task: str):
 - Выходной результат: `StructuredTask(type=repair_task)` with `failure_area`, `severity`, `evidence_types`, `blast_radius`, `verification_scope`, `safety_gates`, executable repair plan, regression-first `AgentLoopPlan`, focused/full/smoke verification decision, and updated skillpack or pending session update.
 - Пошаговый алгоритм: detect repair intent before normal scraping/search; set `repair_mode=regression_first`; classify `failure_area`; assign `severity` from evidence and production/security risk; estimate `blast_radius`; check safety gates; plan `repair.reproduce -> repair.classify -> repair.regression_test -> repair.implement_fix -> repair.verify -> repair.skillpack_update -> quality.self_critic`; run the agent loop as `regression_first_repair`; save reusable lessons through the session update protocol.
 - Правила качества: do not guess that a bug is fixed; do not hide missing executors; do not invent scraped data; protect every live bug with a measurable regression or smoke signal; run full tests when `blast_radius=shared`; require safe target or approval for network smoke; do not revert unrelated user changes.
+- Release reconciliation lesson: compare historical PR behavior against the actual release head, recover focused unmerged defects with fixtures, and preserve the original user's branch and license decisions. Record exact commit/test evidence; distinguish local Linux success, cross-platform CI, and pending operator/live integration acceptance.
 - Типичные ошибки: treating a bug report as a fresh scraping task; fixing only prompt text without tests; skipping skillpack feedback; calling a planned step executable; losing the original failure signal.
 - Production рекомендации: persist repair outcomes and repeated failure patterns, generate pending skill proposals from recurring repair areas, and expose repair plans in Telegram/CLI debug output.
 - Возможность переиспользования: parser agents, autonomous code assistants, scraping pipelines and skillpack-maintained repositories.

@@ -33,7 +33,11 @@
       ],
       "source_paths": [
         "app/config.py",
-        "2026-04-23-new-chat/config.py"
+        "2026-04-23-new-chat/config.py",
+        "scripts/marketmind_launcher.sh",
+        "scripts/planned_marketmind_run.sh",
+        "start_marketmind.bat",
+        "tests/test_launcher_scripts.py"
       ]
     },
     {
@@ -471,7 +475,11 @@
         "telegram-voice-whisper"
       ],
       "source_paths": [
-        "app/ai_client.py"
+        "app/ai_client.py",
+        "app/ai_recommendation/providers/anthropic_provider.py",
+        "app/ai_recommendation/providers/factory.py",
+        "app/ai_recommendation/providers/models.py",
+        "tests/test_providers.py"
       ]
     },
     {
@@ -930,7 +938,8 @@
         "project_skills/skill_manifests/core.yaml",
         "tests/test_task_intents.py",
         "tests/test_task_planner.py",
-        "tests/test_agent_loop.py"
+        "tests/test_agent_loop.py",
+        "docs/LOCAL_RELEASE_READINESS.md"
       ]
     },
     {
@@ -953,7 +962,12 @@
       ],
       "source_paths": [
         "docs/PARSING_CRAFT_PLAYBOOK.md",
-        "AGENTS.md"
+        "AGENTS.md",
+        "app/utils/public_http.py",
+        "app/utils/jsonld.py",
+        "app/utils/prices.py",
+        "tests/test_public_html_fetch.py",
+        "tests/test_universal_parser_regressions.py"
       ]
     }
   ]
