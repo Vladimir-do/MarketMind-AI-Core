@@ -165,7 +165,11 @@ class YandexMarketParser(BaseParser):
                 retry_server_error = False
                 async with (
                     aiohttp.ClientSession(headers=_headers(url)) as session,
-                    session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as response,
+                    session.get(
+                        url,
+                        timeout=aiohttp.ClientTimeout(total=30),
+                        allow_redirects=False,
+                    ) as response,
                 ):
                     status_code = response.status
                     retry_server_error = status_code >= 500 and attempt + 1 < MAX_FETCH_ATTEMPTS
@@ -199,7 +203,7 @@ class YandexMarketParser(BaseParser):
                         latency_ms=latency_ms,
                     )
                     return None
-                if status_code >= 400:
+                if status_code >= 300:
                     await self._record_attempt(
                         url=url,
                         source="html",
