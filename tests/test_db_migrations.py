@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -36,6 +37,49 @@ class DatabaseMigrationTests(unittest.TestCase):
         self.assertTrue(upgraded.is_current)
         self.assertEqual(status.current_revision, upgraded.head_revision)
         self.assertTrue(status.is_current)
+
+
+
+    def test_upgrade_bootstraps_existing_unversioned_sqlite_database_and_uses_explicit_url(self):
+        other_path = Path(self.tmp.name) / "legacy-existing.db"
+        other_url = f"sqlite+aiosqlite:///{other_path.as_posix()}"
+        with sqlite3.connect(other_path) as connection:
+            connection.executescript(
+                """
+                CREATE TABLE product_card_drafts (
+                    draft_id TEXT PRIMARY KEY,
+                    product_id INTEGER NOT NULL,
+                    base_version_id TEXT,
+                    status VARCHAR(32) NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    validation_json TEXT,
+                    created_by VARCHAR(128),
+                    created_at DATETIME NOT NULL,
+                    updated_at DATETIME NOT NULL,
+                    revision INTEGER NOT NULL,
+                    comment TEXT
+                );
+                INSERT INTO product_card_drafts
+                    (draft_id, product_id, status, payload_json, created_at, updated_at, revision)
+                    VALUES ('legacy-draft', 1, 'draft', '{}', '2026-01-01', '2026-01-01', 1);
+                """
+            )
+
+        upgraded = upgrade_database(other_url)
+
+        self.assertTrue(upgraded.is_current)
+        self.assertTrue(other_path.exists())
+        self.assertFalse(self.db_path.exists())
+        with sqlite3.connect(other_path) as connection:
+            revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+            columns = {row[1] for row in connection.execute("PRAGMA table_info(product_card_drafts)")}
+            row = connection.execute(
+                "SELECT draft_id, payload_json FROM product_card_drafts WHERE draft_id = 'legacy-draft'"
+            ).fetchone()
+
+        self.assertEqual(revision, upgraded.head_revision)
+        self.assertTrue({"project_id", "project_product_id"}.issubset(columns))
+        self.assertEqual(row, ("legacy-draft", "{}"))
 
     def test_non_sqlite_current_revision_is_unknown_without_connection(self):
         from app.db_migrations import current_revision
