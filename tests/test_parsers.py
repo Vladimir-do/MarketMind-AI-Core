@@ -139,6 +139,7 @@ class ParserTests(unittest.TestCase):
         html = "<html><body><h1>Тестовый товар</h1></body></html>"
         statuses = [503, 200]
         session_count = 0
+        redirect_flags = []
 
         class FakeResponse:
             def __init__(self, status):
@@ -164,7 +165,8 @@ class ParserTests(unittest.TestCase):
             async def __aexit__(self, *args):
                 return None
 
-            def get(self, url, timeout=None):
+            def get(self, url, timeout=None, allow_redirects=True):
+                redirect_flags.append(allow_redirects)
                 return FakeResponse(statuses.pop(0))
 
         parser = YandexMarketParser()
@@ -177,10 +179,12 @@ class ParserTests(unittest.TestCase):
         self.assertIsNotNone(data)
         self.assertEqual(data.name, "Тестовый товар")
         self.assertEqual(session_count, 2)
+        self.assertEqual(redirect_flags, [False, False])
         sleep.assert_awaited_once_with(1.0)
 
     def test_yandex_market_does_not_retry_rate_limit(self):
         session_count = 0
+        redirect_flags = []
 
         class FakeResponse:
             status = 429
@@ -205,7 +209,8 @@ class ParserTests(unittest.TestCase):
             async def __aexit__(self, *args):
                 return None
 
-            def get(self, url, timeout=None):
+            def get(self, url, timeout=None, allow_redirects=True):
+                redirect_flags.append(allow_redirects)
                 return FakeResponse()
 
         attempts = []
@@ -222,6 +227,7 @@ class ParserTests(unittest.TestCase):
 
         self.assertIsNone(data)
         self.assertEqual(session_count, 1)
+        self.assertEqual(redirect_flags, [False])
         sleep.assert_not_awaited()
         self.assertEqual(attempts[0]["status"], "blocked")
         self.assertEqual(attempts[0]["http_status"], 429)
