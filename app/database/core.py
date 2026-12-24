@@ -57,8 +57,10 @@ class Database:
             await conn.run_sync(Base.metadata.create_all)
             if DATABASE_URL.startswith("sqlite"):
                 await conn.execute(text("PRAGMA journal_mode=WAL"))
-            # NOTE: _migrate_scrape_attempts() будет заменена Alembic в будущем
-            await self._migrate_scrape_attempts(conn)
+            # Alembic is used for managed/versioned databases. Older local SQLite
+            # installations predate Alembic stamping, so apply idempotent additive
+            # compatibility migrations before the application queries new columns.
+            await self._migrate_legacy_sqlite_schema(conn)
         logger.info("База данных инициализирована")
 
     def session(self) -> AsyncSession:
@@ -102,6 +104,71 @@ class Database:
         await conn.exec_driver_sql(
             "UPDATE scrape_attempts SET success = COALESCE(success, CASE WHEN status = 'ok' THEN 1 ELSE 0 END)"
         )
+
+    async def _migrate_legacy_sqlite_schema(self, conn) -> None:
+        """Upgrade additive schema changes for unversioned local SQLite databases.
+
+        Alembic remains the migration path for databases with a managed revision.
+        Local databases created by earlier releases used create_all(), which creates
+        missing tables but does not add columns to tables that already exist.
+        """
+        if not DATABASE_URL.startswith("sqlite"):
+            return
+
+        await self._migrate_scrape_attempts(conn)
+
+        column_migrations = {
+            "product_card_drafts": {
+                "project_id": "VARCHAR(64) REFERENCES client_projects(project_id) ON DELETE SET NULL",
+                "project_product_id": (
+                    "VARCHAR(64) REFERENCES project_products(project_product_id) ON DELETE SET NULL"
+                ),
+            },
+            "product_card_versions": {
+                "project_id": "VARCHAR(64) REFERENCES client_projects(project_id) ON DELETE SET NULL",
+                "project_product_id": (
+                    "VARCHAR(64) REFERENCES project_products(project_product_id) ON DELETE SET NULL"
+                ),
+            },
+            "client_project_files": {
+                "schema_version": "VARCHAR(32) NOT NULL DEFAULT 'local-import-v1'",
+                "encoding": "VARCHAR(64)",
+                "delimiter": "VARCHAR(8)",
+                "selected_sheet": "TEXT",
+                "successful_rows": "INTEGER NOT NULL DEFAULT 0",
+                "warning_count": "INTEGER NOT NULL DEFAULT 0",
+                "error_count": "INTEGER NOT NULL DEFAULT 0",
+                "import_summary_json": "TEXT",
+            },
+            "project_exports": {
+                "schema_version": "VARCHAR(32) NOT NULL DEFAULT 'local-export-v1'",
+                "checksum": "VARCHAR(64)",
+                "manifest_json": "TEXT",
+            },
+        }
+        for table, migrations in column_migrations.items():
+            result = await conn.exec_driver_sql(f"PRAGMA table_info({table})")
+            columns = {row[1] for row in result.fetchall()}
+            if not columns:
+                continue
+            for column, definition in migrations.items():
+                if column not in columns:
+                    await conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+        # create_all() does not add indexes to tables that already existed when a
+        # newer release introduced those indexes.
+        index_statements = (
+            "CREATE INDEX IF NOT EXISTS ix_price_history_product_recorded "
+            "ON price_history (product_id, recorded_at)",
+            "CREATE INDEX IF NOT EXISTS ix_approval_records_product_created "
+            "ON approval_records (product_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS ix_product_card_drafts_project_product_status "
+            "ON product_card_drafts (project_id, project_product_id, status)",
+            "CREATE INDEX IF NOT EXISTS ix_product_card_versions_project_product_number "
+            "ON product_card_versions (project_id, project_product_id, version_number)",
+        )
+        for statement in index_statements:
+            await conn.exec_driver_sql(statement)
 
     async def get_all_products(self) -> list[Product]:
         from sqlalchemy import select
