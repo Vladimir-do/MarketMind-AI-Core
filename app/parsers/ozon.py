@@ -27,6 +27,15 @@ from app.updater import (
 from app.utils.error_research import research_parse_failure
 from app.utils.urls import is_ozon_url
 
+async def _guard_ozon_navigation(route) -> None:
+    """Prevent top-level browser navigations from leaving trusted Ozon hosts."""
+    request = route.request
+    if request.is_navigation_request() and not is_ozon_url(request.url):
+        await route.abort()
+        return
+    await route.continue_()
+
+
 OZON_API_URLS = [
     "https://www.ozon.ru/api/composer-api.bx/page/json/v2?url={encoded}",
     "https://www.ozon.ru/api/entrypoint-api.bx/page/json/v2?url={encoded}",
@@ -145,6 +154,7 @@ class OzonParser(BaseParser):
             )
             await ctx.add_init_script(BROWSER_INIT_SCRIPT)
             page = await ctx.new_page()
+            await page.route("**/*", _guard_ozon_navigation)
             try:
                 for attempt in range(RETRY_ATTEMPTS):
                     try:
