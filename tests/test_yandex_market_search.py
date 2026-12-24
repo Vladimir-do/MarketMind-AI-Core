@@ -128,4 +128,3 @@ def test_product_fetch_disallows_redirects_to_untrusted_hosts():
         assert session.get.call_args.kwargs["allow_redirects"] is False
 
     asyncio.run(run())
-
