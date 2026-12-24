@@ -21,10 +21,11 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 # Import DATABASE_URL from app.config and set it in alembic config
-from app.config import DATABASE_URL  # noqa: E402
+database_url = config.get_main_option("sqlalchemy.url")
+if not database_url:
+    from app.config import DATABASE_URL  # noqa: E402
 
-# Override sqlalchemy.url with the actual DATABASE_URL from app.config
-config.set_main_option("sqlalchemy.url", DATABASE_URL)
+    database_url = DATABASE_URL
 
 # Import all models so they are registered with Base.metadata
 from app.database import Base  # noqa: E402
@@ -66,7 +67,7 @@ def do_run_migrations(connection: Connection) -> None:
 async def run_async_migrations() -> None:
     """Run migrations in 'online' mode with async engine."""
     configuration = config.get_section(config.config_ini_section, {})
-    configuration["sqlalchemy.url"] = DATABASE_URL
+    configuration["sqlalchemy.url"] = database_url
     connectable = async_engine_from_config(
         configuration,
         prefix="sqlalchemy.",
