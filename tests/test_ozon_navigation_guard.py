@@ -52,3 +52,18 @@ async def test_non_navigation_resource_is_not_treated_as_redirect():
 
     route.continue_.assert_awaited_once()
     route.abort.assert_not_awaited()
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    ["http://127.0.0.1:8000/admin", "http://[::1]:8000/", "http://localhost:8000/"],
+)
+async def test_private_literal_subresource_is_aborted(url):
+    request = SimpleNamespace(url=url, is_navigation_request=lambda: False)
+    route = SimpleNamespace(request=request, abort=AsyncMock(), continue_=AsyncMock())
+
+    await _guard_ozon_navigation(route)
+
+    route.abort.assert_awaited_once()
+    route.continue_.assert_not_awaited()
+
