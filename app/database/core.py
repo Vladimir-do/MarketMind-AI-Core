@@ -115,6 +115,18 @@ class Database:
         if not DATABASE_URL.startswith("sqlite"):
             return
 
+        # A database with an Alembic revision is managed by Alembic. Do not
+        # pre-apply its pending columns here, or the next Alembic upgrade would
+        # try to add them a second time. Unversioned legacy local databases use
+        # the compatibility path below and are stamped by runtime_cli db-upgrade.
+        version_table = await conn.exec_driver_sql(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'alembic_version'"
+        )
+        if version_table.first():
+            revision = await conn.exec_driver_sql("SELECT version_num FROM alembic_version LIMIT 1")
+            if revision.scalar_one_or_none():
+                return
+
         await self._migrate_scrape_attempts(conn)
 
         column_migrations = {
