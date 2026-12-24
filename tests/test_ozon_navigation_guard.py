@@ -66,4 +66,3 @@ async def test_private_literal_subresource_is_aborted(url):
 
     route.abort.assert_awaited_once()
     route.continue_.assert_not_awaited()
-
