@@ -114,6 +114,7 @@ def test_product_fetch_disallows_redirects_to_untrusted_hosts():
 
     async def run():
         response = MagicMock(status=302)
+        response.text = AsyncMock(return_value="")
         response.__aenter__ = AsyncMock(return_value=response)
         response.__aexit__ = AsyncMock(return_value=False)
         session = MagicMock()
