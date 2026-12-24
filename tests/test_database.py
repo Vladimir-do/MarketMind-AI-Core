@@ -24,6 +24,8 @@ class DatabaseTests(unittest.IsolatedAsyncioTestCase):
         await self.db.init()
 
     async def asyncTearDown(self):
+        async with self.db._engine.connect() as connection:
+            await connection.exec_driver_sql("PRAGMA journal_mode=DELETE")
         await self.db._engine.dispose()
         os.environ.pop("SCRAPE_ATTEMPTS_JSONL", None)
         os.environ.pop("BLOCK_PATTERNS_JSONL", None)
