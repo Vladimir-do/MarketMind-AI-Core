@@ -776,6 +776,11 @@ class LegacySQLiteSchemaMigrationTests(unittest.IsolatedAsyncioTestCase):
                     "SELECT draft_id, payload_json FROM product_card_drafts WHERE draft_id = 'draft-1'"
                 )
             ).one()
+            version = (
+                await connection.exec_driver_sql(
+                    "SELECT version_id, checksum FROM product_card_versions WHERE version_id = 'version-1'"
+                )
+            ).one()
             file_row = (
                 await connection.exec_driver_sql(
                     "SELECT file_id, schema_version, successful_rows, warning_count, error_count "
@@ -789,5 +794,9 @@ class LegacySQLiteSchemaMigrationTests(unittest.IsolatedAsyncioTestCase):
             ).one()
 
         self.assertEqual(tuple(draft), ("draft-1", "{}"))
+        self.assertEqual(tuple(version), ("version-1", "hash"))
         self.assertEqual(tuple(file_row), ("file-1", "local-import-v1", 0, 0, 0))
         self.assertEqual(tuple(export), ("export-1", "local-export-v1"))
+
+        # Startup migration must be safe to repeat.
+        await self.db.init()
