@@ -4,7 +4,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable
 from time import perf_counter
-from urllib.parse import quote_plus, urljoin
+from urllib.parse import quote_plus, urljoin, urlsplit, urlunsplit
 
 import aiohttp
 from bs4 import BeautifulSoup
@@ -17,6 +17,7 @@ AttemptRecorder = Callable[..., Awaitable[None]]
 
 MAX_FETCH_ATTEMPTS = 3
 RETRY_BASE_DELAY_SECONDS = 1.0
+MAX_SEARCH_HTML_BYTES = 8 * 1024 * 1024
 
 
 def parse_yandex_market_html(html: str, url: str) -> ProductData | None:
@@ -63,6 +64,63 @@ def parse_yandex_market_html(html: str, url: str) -> ProductData | None:
         marketplace="yandex_market",
         reviews=reviews,
     )
+
+
+def parse_yandex_market_search_html(html: str, max_results: int = 5) -> list[ProductData]:
+    """Extract real product offers from Schema.org Product nodes in ItemList."""
+    if max_results <= 0 or not html:
+        return []
+    soup = BeautifulSoup(html, "lxml")
+    products: list[ProductData] = []
+    seen_urls: set[str] = set()
+    for node in _walk_json(_json_ld_items(soup)):
+        if not isinstance(node, dict) or str(node.get("@type", "")).lower() != "product":
+            continue
+        name = _clean_name(node.get("name"))
+        raw_url = node.get("url") or node.get("@id")
+        product_url = raw_url.strip() if isinstance(raw_url, str) else ""
+        if not name or not product_url:
+            continue
+        try:
+            product_url = urljoin("https://market.yandex.ru/", product_url)
+            if not is_yandex_market_url(product_url):
+                continue
+            target = urlsplit(product_url)
+        except ValueError:
+            continue
+        # Only actual product pages, never search/category/tracking endpoints.
+        if not target.path.lower().startswith(("/card/", "/product/", "/product--")):
+            continue
+        canonical_url = urlunsplit((target.scheme, target.netloc.lower(), target.path.rstrip("/"), "", ""))
+        if canonical_url in seen_urls:
+            continue
+        seen_urls.add(canonical_url)
+        offer = node.get("offers")
+        price = _price_from_offer(offer)
+        image_url = _image_from_json(node)
+        if image_url:
+            image_url = urljoin("https://market.yandex.ru/", image_url)
+        products.append(
+            ProductData(
+                name=name,
+                price=price,
+                old_price=None,
+                discount_pct=None,
+                availability=_availability_from_offer(offer, "", price),
+                url=product_url,
+                image_url=image_url,
+                rating=_rating_from_json(node),
+                reviews_count=_reviews_count_from_json(node),
+                seller_name=_seller_from_offer(offer),
+                brand=_brand_from_json(node),
+                category=_category_from_json(node),
+                marketplace="yandex_market",
+                reviews=_reviews_from_json(node),
+            )
+        )
+        if len(products) >= max_results:
+            break
+    return products
 
 
 class YandexMarketParser(BaseParser):
@@ -222,8 +280,50 @@ class YandexMarketParser(BaseParser):
 
     async def search(self, query: str, max_results: int = 5) -> list[ProductData]:
         url = f"https://market.yandex.ru/search?text={quote_plus(query)}"
-        data = await self.fetch_product(url)
-        return [data] if data else []
+        if max_results <= 0 or not query.strip():
+            return []
+        started = perf_counter()
+        status = None
+        try:
+            async with (
+                aiohttp.ClientSession(headers=_headers(url)) as session,
+                session.get(url, timeout=aiohttp.ClientTimeout(total=30), allow_redirects=False) as response,
+            ):
+                status = response.status
+                if status != 200:
+                    await self._record_attempt(
+                        url=url,
+                        source="search_jsonld",
+                        status="blocked" if status in (403, 429) else "http_error",
+                        http_status=status,
+                        latency_ms=int((perf_counter() - started) * 1000),
+                    )
+                    return []
+                data = bytearray()
+                async for chunk in response.content.iter_chunked(64 * 1024):
+                    data.extend(chunk)
+                    if len(data) > MAX_SEARCH_HTML_BYTES:
+                        raise ValueError("Yandex Market search HTML exceeds size limit")
+                html = data.decode(response.charset or "utf-8", errors="replace")
+            results = parse_yandex_market_search_html(html, max_results)
+            await self._record_attempt(
+                url=url,
+                source="search_jsonld",
+                status="ok" if results else ("blocked" if _looks_blocked(html.lower()) else "parse_error"),
+                http_status=status,
+                latency_ms=int((perf_counter() - started) * 1000),
+            )
+            return results
+        except (aiohttp.ClientError, TimeoutError, ValueError, LookupError) as exc:
+            await self._record_attempt(
+                url=url,
+                source="search_jsonld",
+                status="error",
+                http_status=status,
+                latency_ms=int((perf_counter() - started) * 1000),
+                error=exc,
+            )
+            return []
 
 
 def _headers(url: str) -> dict[str, str]:
