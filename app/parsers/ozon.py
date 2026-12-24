@@ -9,6 +9,7 @@ import ipaddress
 import json
 import os
 import random
+import socket
 from urllib.parse import quote, urlparse, urlsplit
 
 import aiohttp
@@ -36,7 +37,10 @@ def _is_private_literal_url(url: str) -> bool:
         try:
             address = ipaddress.ip_address(host.split("%", 1)[0])
         except ValueError:
-            return False
+            try:
+                address = ipaddress.ip_address(socket.inet_aton(host))
+            except OSError:
+                return False
         return not address.is_global
     except ValueError:
         return True
