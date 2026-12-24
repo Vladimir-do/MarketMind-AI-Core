@@ -85,3 +85,56 @@ async def test_initial_reply_failure_releases_lock():
             db=SimpleNamespace(),
         )
     assert not lock.locked()
+
+@pytest.mark.asyncio
+async def test_batch_card_url_does_not_add_product_to_monitoring_db(monkeypatch):
+    source = "https://www.ozon.ru/product/example-123456789/"
+    message = SimpleNamespace(chat=SimpleNamespace(id=1), answer=AsyncMock())
+    lock = asyncio.Lock()
+    db = SimpleNamespace(
+        get_product_by_hash=AsyncMock(return_value=None),
+        get_last_price=AsyncMock(),
+    )
+    parsed = SimpleNamespace(
+        name="Капсулы для иммунитета",
+        brand="Тест",
+        category="БАДы",
+        price=550,
+        old_price=None,
+        discount_pct=None,
+        rating=4.8,
+        reviews_count=12,
+        availability="in_stock",
+        image_url="https://img.example/item.jpg",
+        url=source,
+    )
+    fetch = AsyncMock(return_value=parsed)
+    monkeypatch.setattr(handlers, "fetch_product_auto", fetch, raising=False)
+    monkeypatch.setattr(handlers, "_search_competitors_with_fallback", AsyncMock(return_value=[]))
+    monkeypatch.setattr(card_filler, "build_ozon_card_draft", lambda task: SimpleNamespace(name=task))
+    monkeypatch.setattr(card_filler, "build_ozon_card_search_query", lambda draft: draft.name)
+    tasks = []
+
+    async def build(task, **kwargs):
+        tasks.append(task)
+        return SimpleNamespace(
+            category_hint="БАДы", price=550, images=["image"], weight_g=1,
+            width_mm=1, height_mm=1, depth_mm=1,
+        )
+
+    monkeypatch.setattr(card_filler, "build_enhanced_ozon_card_draft", build)
+    monkeypatch.setattr(card_filler, "export_ozon_cards_batch_xlsx", Mock())
+    monkeypatch.setattr(card_filler, "export_ozon_cards_batch_json", Mock())
+    monkeypatch.setattr(card_filler, "format_ozon_batch_preview", Mock(return_value="preview"))
+
+    await handlers.generate_ozon_batch_card_files(
+        message, source, parser_lock=lock, bot=None, get_active_profile=lambda _: {}, db=db
+    )
+
+    fetch.assert_awaited_once_with(source)
+    db.get_product_by_hash.assert_awaited_once()
+    db.get_last_price.assert_not_awaited()
+    assert "Капсулы для иммунитета" in tasks[0]
+    assert "550" in tasks[0]
+    assert source in tasks[0]
+
