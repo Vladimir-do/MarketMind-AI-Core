@@ -128,3 +128,39 @@ def test_product_fetch_disallows_redirects_to_untrusted_hosts():
         assert session.get.call_args.kwargs["allow_redirects"] is False
 
     asyncio.run(run())
+
+def test_search_retries_transient_server_errors():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    async def chunks(body):
+        yield body
+
+    def response(status, body=None):
+        item = MagicMock(status=status, charset="utf-8")
+        item.__aenter__ = AsyncMock(return_value=item)
+        item.__aexit__ = AsyncMock(return_value=False)
+        if body is not None:
+            item.content.iter_chunked.side_effect = lambda _size: chunks(body)
+        return item
+
+    async def run():
+        first = response(503)
+        second = response(200, YandexMarketSearchTests()._html().encode())
+        session = MagicMock()
+        session.__aenter__ = AsyncMock(return_value=session)
+        session.__aexit__ = AsyncMock(return_value=False)
+        session.get.side_effect = [first, second]
+        recorder = AsyncMock()
+        with (
+            patch("app.parsers.yandex_market.aiohttp.ClientSession", return_value=session),
+            patch("app.parsers.yandex_market.asyncio.sleep", new_callable=AsyncMock) as sleep,
+        ):
+            results = await YandexMarketParser(recorder).search("test", max_results=2)
+
+        assert len(results) == 2
+        assert session.get.call_count == 2
+        sleep.assert_awaited_once()
+        assert [call.kwargs["status"] for call in recorder.await_args_list] == ["http_error", "ok"]
+
+    asyncio.run(run())
