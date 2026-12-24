@@ -602,6 +602,28 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(data["availability"], "unknown")
         self.assertEqual(data["image_url"], "https://cdn.example/img.webp")
 
+    def test_ozon_api_review_signals_are_scoped_to_product_widgets(self):
+        payload = {
+            "widgetStates": {
+                "webProductHeading": '{"title": "Product example"}',
+                "webReviewSummary-1": {
+                    "aggregateRating": {"ratingValue": "4.8", "reviewCount": "153"},
+                    "reviews": [{"text": "Good"}, {"text": "Good"}, {"text": "Second"}],
+                },
+                "recommendations": {"aggregateRating": {"ratingValue": 1, "reviewCount": 999}},
+                "webSellerReviews": {"reviews": [{"text": "Wrong product"}]},
+            }
+        }
+        data = parse_ozon_api_json(payload, "https://www.ozon.ru/product/test")
+        self.assertEqual(data["rating"], 4.8)
+        self.assertEqual(data["reviews_count"], 153)
+        self.assertEqual(data["reviews"], ["Good", "Second"])
+        del payload["widgetStates"]["webReviewSummary-1"]
+        data = parse_ozon_api_json(payload, "https://www.ozon.ru/product/test")
+        self.assertIsNone(data["rating"])
+        self.assertIsNone(data["reviews_count"])
+        self.assertEqual(data["reviews"], [])
+
     def test_ozon_api_stock_only_from_product_widget(self):
         payload = {
             "widgetStates": {
@@ -707,6 +729,20 @@ class OzonUpdaterTests(unittest.IsolatedAsyncioTestCase):
         mcp.assert_awaited_once()
         google_cache.assert_not_awaited()
         yandex_cache.assert_not_awaited()
+
+    async def test_ozon_direct_search_price_is_not_stock_evidence(self):
+        with patch(
+            "app.searcher.search_ozon",
+            AsyncMock(return_value=[{"name": "Product", "price": 1000, "url": "https://ozon.ru/product/1"}]),
+        ):
+            products = await OzonParser().search("Product")
+        self.assertEqual(products[0].availability, "unknown")
+
+    async def test_ozon_direct_fetch_rejects_untrusted_host(self):
+        parser = OzonParser()
+        with patch.object(parser, "_fetch_api_data", AsyncMock()) as fetch:
+            self.assertIsNone(await parser.fetch_product("https://ozon.ru.evil.test/product/1"))
+        fetch.assert_not_awaited()
 
     async def test_ozon_parser_can_skip_browser_after_api_block(self):
         class FakeOzonParser(OzonParser):

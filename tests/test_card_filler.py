@@ -114,6 +114,43 @@ class CardFillerTests(unittest.IsolatedAsyncioTestCase):
         with ZipFile(xlsx_buf) as archive:
             self.assertIn("xl/workbook.xml", archive.namelist())
 
+    def test_reference_export_is_separate_and_formula_safe(self):
+        draft = build_ozon_card_draft("товар: Кабель USB-C\nцена: 500")
+        self.assertIsNone(draft.old_price)
+        draft.name = "=1+1"
+        draft.attributes["Test"] = "=1+2"
+        draft.competitors = [
+            {
+                "name": "=1+3",
+                "price": 0,
+                "marketplace": "ozon",
+                "image_url": "https://example.test/competitor.jpg",
+                "reviews_count": 0,
+            }
+        ]
+        for stream in (
+            export_ozon_card_xlsx(draft),
+            export_ozon_cards_batch_xlsx([OzonCardBatchItem(draft, "=1+4", "needs_review")]),
+        ):
+            workbook = openpyxl.load_workbook(stream)
+            reference = workbook["Конкуренты"]
+            self.assertEqual(reference["D2"].value, "'=1+3")
+            self.assertEqual(reference["E2"].value, 0)
+            self.assertEqual(reference["M2"].value, "https://example.test/competitor.jpg")
+            self.assertEqual(reference["I2"].value, 0)
+            self.assertFalse(any(cell.data_type == "f" for sheet in workbook for row in sheet for cell in row))
+        self.assertNotIn("https://example.test/competitor.jpg", draft.images)
+
+    def test_card_preview_escapes_untrusted_html(self):
+        draft = build_ozon_card_draft("товар: Кабель")
+        draft.name = "<b>input</b>"
+        draft.brand = "A&B"
+        draft.competitor_summary = "<i>reference</i>"
+        preview = format_ozon_card_preview(draft)
+        self.assertIn("&lt;b&gt;input&lt;/b&gt;", preview)
+        self.assertIn("A&amp;B", preview)
+        self.assertIn("&lt;i&gt;reference&lt;/i&gt;", preview)
+
     def test_batch_preview_shows_summary_and_problem_items(self):
         draft = build_ozon_card_draft("товар: Кусачки маникюрные\nцена: 444")
         preview = format_ozon_batch_preview([OzonCardBatchItem(draft, "source", "needs_review")])

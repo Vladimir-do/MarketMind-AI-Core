@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from dataclasses import replace
@@ -19,6 +20,7 @@ from app.content_pipeline.passport import build_passport
 from app.effective_card.service import EffectiveProductCardService
 from app.parsers.router import search_all_marketplaces
 from app.parsers.wildberries import WildberriesParser, _build_wb_headers, _extract_wb_id
+from app.utils.urls import is_ozon_url
 
 if TYPE_CHECKING:
     from app.database import CompetitorSnapshot, Database
@@ -27,6 +29,7 @@ logger = logging.getLogger(__name__)
 
 _MAX_PER_MARKETPLACE = 5
 _MAX_WB_REVIEWS_FETCHED = 3
+_MAX_OZON_REVIEWS_FETCHED = 2
 
 # Same class of bug as D31 (app/card_filler.py::_filter_relevant_competitors):
 # search_all_marketplaces() is a plain full-text search on the product's own
@@ -101,6 +104,10 @@ class CompetitorAnalysisService:
         if wb_products:
             await self._attach_wb_reviews(wb_products, limit=_MAX_WB_REVIEWS_FETCHED)
 
+        ozon_products = results.get("ozon") or []
+        if ozon_products:
+            await self._attach_ozon_review_signals(ozon_products, limit=_MAX_OZON_REVIEWS_FETCHED)
+
         flat: list[tuple[str, object]] = [
             (marketplace, product) for marketplace, products in results.items() for product in products
         ]
@@ -131,3 +138,31 @@ class CompetitorAnalysisService:
                 reviews = await parser._fetch_reviews(session, nm_id)
                 if reviews:
                     products[index] = replace(product, reviews=reviews)
+
+    @staticmethod
+    async def _attach_ozon_review_signals(products: list, *, limit: int) -> None:
+        """Best-effort, bounded review fetch for top product URLs only."""
+        from urllib.parse import urlsplit
+
+        from app.parsers.ozon import OzonParser
+
+        parser = OzonParser()
+        for index, product in enumerate(products[:limit]):
+            if not is_ozon_url(product.url) or not urlsplit(product.url).path.startswith("/product/"):
+                continue
+            try:
+                async with asyncio.timeout(15):
+                    data = await parser._fetch_api_data(product.url)
+            except Exception:
+                logger.debug("Ozon review enrichment failed")
+                continue
+            if not data:
+                if parser._last_api_blocked:
+                    break
+                continue
+            products[index] = replace(
+                product,
+                rating=data["rating"] if data.get("rating") is not None else product.rating,
+                reviews_count=data["reviews_count"] if data.get("reviews_count") is not None else product.reviews_count,
+                reviews=data.get("reviews") or product.reviews,
+            )

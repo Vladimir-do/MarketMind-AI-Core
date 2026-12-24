@@ -1,83 +1,97 @@
+import os
+import tempfile
 import unittest
-from unittest.mock import MagicMock, patch
+from pathlib import Path
+from unittest.mock import patch
 
 from app.parsers.system_proxy import bypass_system_proxy
 
 
-def _completed(returncode=0, stdout=""):
-    result = MagicMock()
-    result.returncode = returncode
-    result.stdout = stdout
-    return result
-
-
+@unittest.skipUnless(os.name == "posix", "GNOME proxy settings are POSIX-only")
 class BypassSystemProxyTests(unittest.IsolatedAsyncioTestCase):
-    async def test_disables_and_restores_manual_proxy(self):
-        calls = []
+    async def asyncSetUp(self):
+        from app.parsers import system_proxy
 
-        def fake_run(cmd, **kwargs):
-            calls.append(cmd)
-            if cmd[:3] == ["gsettings", "get", "org.gnome.system.proxy"]:
-                return _completed(stdout="'manual'\n")
-            return _completed()
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        self.mode = "manual"
+        self.calls = []
+        self.fail_restore = False
 
-        with (
-            patch("app.parsers.system_proxy.shutil.which", return_value="/usr/bin/gsettings"),
-            patch("app.parsers.system_proxy.subprocess.run", side_effect=fake_run),
+        def get_mode():
+            return self.mode
+
+        def set_mode(mode):
+            self.calls.append(mode)
+            if self.fail_restore and mode == "manual":
+                return False
+            self.mode = mode
+            return True
+
+        for patcher in (
+            patch.dict(os.environ, {"MARKETMIND_BYPASS_SYSTEM_PROXY": "1"}),
+            patch.object(system_proxy, "_state_directory", return_value=self.directory),
+            patch.object(system_proxy, "_gsettings_available", return_value=True),
+            patch.object(system_proxy, "_get_mode", side_effect=get_mode),
+            patch.object(system_proxy, "_set_mode", side_effect=set_mode),
         ):
-            async with bypass_system_proxy():
-                pass
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
-        set_calls = [c for c in calls if c[:2] == ["gsettings", "set"]]
-        self.assertEqual(set_calls[0][-1], "none")
-        self.assertEqual(set_calls[-1][-1], "manual")
+    async def test_default_does_not_change_desktop_settings(self):
+        with patch.dict(os.environ, {"MARKETMIND_BYPASS_SYSTEM_PROXY": "0"}):
+            async with bypass_system_proxy():
+                self.assertEqual(self.mode, "manual")
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.directory / "lock").exists())
+
+    async def test_disables_and_restores_manual_proxy(self):
+        async with bypass_system_proxy():
+            self.assertEqual(self.mode, "none")
+            self.assertEqual((self.directory / "original-mode").read_text(), "manual")
+        self.assertEqual(self.calls, ["none", "manual"])
+        self.assertFalse((self.directory / "original-mode").exists())
 
     async def test_noop_when_proxy_already_none(self):
-        def fake_run(cmd, **kwargs):
-            if cmd[:3] == ["gsettings", "get", "org.gnome.system.proxy"]:
-                return _completed(stdout="'none'\n")
-            return _completed()
-
-        with (
-            patch("app.parsers.system_proxy.shutil.which", return_value="/usr/bin/gsettings"),
-            patch("app.parsers.system_proxy.subprocess.run", side_effect=fake_run) as mock_run,
-        ):
-            async with bypass_system_proxy():
-                pass
-
-        set_calls = [c.args[0] for c in mock_run.call_args_list if c.args[0][:2] == ["gsettings", "set"]]
-        self.assertEqual(set_calls, [])
+        self.mode = "none"
+        async with bypass_system_proxy():
+            pass
+        self.assertEqual(self.calls, [])
 
     async def test_noop_when_gsettings_unavailable(self):
-        with (
-            patch("app.parsers.system_proxy.shutil.which", return_value=None),
-            patch("app.parsers.system_proxy.subprocess.run") as mock_run,
-        ):
+        with patch("app.parsers.system_proxy._gsettings_available", return_value=False):
             async with bypass_system_proxy():
                 pass
-
-        mock_run.assert_not_called()
+        self.assertEqual(self.calls, [])
 
     async def test_restores_proxy_even_on_exception(self):
-        calls = []
-
-        def fake_run(cmd, **kwargs):
-            calls.append(cmd)
-            if cmd[:3] == ["gsettings", "get", "org.gnome.system.proxy"]:
-                return _completed(stdout="'manual'\n")
-            return _completed()
-
-        with (
-            patch("app.parsers.system_proxy.shutil.which", return_value="/usr/bin/gsettings"),
-            patch("app.parsers.system_proxy.subprocess.run", side_effect=fake_run),
-            self.assertRaises(ValueError),
-        ):
+        with self.assertRaises(ValueError):
             async with bypass_system_proxy():
                 raise ValueError("boom")
+        self.assertEqual(self.calls, ["none", "manual"])
 
-        set_calls = [c for c in calls if c[:2] == ["gsettings", "set"]]
-        self.assertEqual(set_calls[-1][-1], "manual")
+    async def test_recovery_after_failed_restore(self):
+        self.fail_restore = True
+        with self.assertRaises(RuntimeError):
+            async with bypass_system_proxy():
+                pass
+        self.assertTrue((self.directory / "original-mode").exists())
+        self.fail_restore = False
+        async with bypass_system_proxy():
+            self.assertEqual(self.mode, "none")
+        self.assertEqual(self.mode, "manual")
+        self.assertFalse((self.directory / "original-mode").exists())
 
+    async def test_does_not_overwrite_operator_change(self):
+        async with bypass_system_proxy():
+            self.mode = "auto"
+        self.assertEqual(self.mode, "auto")
+        self.assertEqual(self.calls, ["none"])
 
-if __name__ == "__main__":
-    unittest.main()
+    async def test_concurrent_operation_is_rejected(self):
+        async with bypass_system_proxy():
+            with self.assertRaises(RuntimeError):
+                async with bypass_system_proxy():
+                    self.fail("overlapping operation accepted")
+        self.assertEqual(self.mode, "manual")

@@ -79,6 +79,8 @@ class OzonParser(BaseParser):
 
     async def _fetch_api_data(self, url: str) -> dict | None:
         self._last_api_blocked = False
+        if not is_ozon_url(url):
+            return None
         request_proxy = PROXY if PROXY else None
         if request_proxy and request_proxy.startswith(("socks5://", "socks4://", "socks5h://")):
             request_proxy = None
@@ -99,6 +101,7 @@ class OzonParser(BaseParser):
                         api_url,
                         timeout=aiohttp.ClientTimeout(total=15),
                         proxy=request_proxy,
+                        allow_redirects=False,
                     ) as resp:
                         if resp.status != 200:
                             if resp.status in {403, 429}:
@@ -182,6 +185,8 @@ class OzonParser(BaseParser):
                 await ctx.close()
 
     async def fetch_product(self, url: str) -> ProductData | None:
+        if not is_ozon_url(url):
+            return None
         api_data = await self._fetch_api_data(url)
         if api_data:
             return ProductData(
@@ -192,6 +197,9 @@ class OzonParser(BaseParser):
                 availability=api_data["availability"],
                 url=url,
                 image_url=api_data.get("image_url"),
+                rating=api_data.get("rating"),
+                reviews_count=api_data.get("reviews_count"),
+                reviews=api_data.get("reviews") or [],
                 marketplace="ozon",
             )
 
@@ -262,7 +270,7 @@ class OzonParser(BaseParser):
                 price=r["price"],
                 old_price=None,
                 discount_pct=None,
-                availability="in_stock",
+                availability="unknown",
                 url=r["url"],
                 image_url=r.get("image_url"),
                 marketplace="ozon",

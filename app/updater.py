@@ -184,8 +184,62 @@ def _iter_json_values(value):
                 return
 
 
+def _ozon_review_signals(payload: dict) -> dict:
+    """Read explicit signals only from allowlisted product review widgets.
+
+    Do not traverse recommendation cards, seller reviews or arbitrary nested
+    JSON; these may describe unrelated products.
+    """
+    rating = None
+    reviews_count = None
+    reviews: list[str] = []
+    seen: set[str] = set()
+    widgets = payload.get("widgetStates")
+    if isinstance(widgets, dict):
+        for key, raw in widgets.items():
+            if not isinstance(key, str) or not re.fullmatch(
+                r"web(?:Product)?Review(?:Summary|List|s)(?:[-_].*)?", key, re.I
+            ):
+                continue
+            if isinstance(raw, str):
+                try:
+                    raw = json.loads(raw)
+                except (ValueError, RecursionError):
+                    continue
+            if not isinstance(raw, dict):
+                continue
+            summary = raw.get("aggregateRating")
+            if isinstance(summary, dict):
+                value = summary.get("ratingValue")
+                try:
+                    candidate = float(str(value).replace(",", "."))
+                except (TypeError, ValueError):
+                    candidate = None
+                if rating is None and candidate is not None and 0 <= candidate <= 5:
+                    rating = candidate
+                count = str(summary.get("reviewCount", "")).replace(" ", "").replace("\u00a0", "")
+                if reviews_count is None and re.fullmatch(r"[0-9]{1,10}", count):
+                    reviews_count = int(count)
+            entries = raw.get("reviews")
+            if not isinstance(entries, list):
+                continue
+            for entry in entries[:100]:
+                if not isinstance(entry, dict):
+                    continue
+                text = entry.get("reviewBody") or entry.get("text")
+                if not isinstance(text, str):
+                    continue
+                clean = " ".join(text[:4000].split())[:2000]
+                if clean and clean.casefold() not in seen and len(reviews) < 20:
+                    seen.add(clean.casefold())
+                    reviews.append(clean)
+    return {"rating": rating, "reviews_count": reviews_count, "reviews": reviews}
+
+
 def parse_ozon_api_json(payload: dict, url: str) -> dict | None:
     """Извлекает карточку из JSON-ответов Ozon composer/entrypoint API."""
+    if not isinstance(payload, dict):
+        return None
     name_candidates = []
     price = None
     image_url = None
@@ -244,7 +298,13 @@ def parse_ozon_api_json(payload: dict, url: str) -> dict | None:
                 break
             if re.search(r"\b(в корзину|добавить в корзину|купить)\b", text):
                 availability = "in_stock"
-    return {"name": name, "price": price, "availability": availability, "image_url": image_url}
+    return {
+        "name": name,
+        "price": price,
+        "availability": availability,
+        "image_url": image_url,
+        **_ozon_review_signals(payload),
+    }
 
 
 def _detect_ozon_html_availability(soup: BeautifulSoup, price: int | None) -> str:
@@ -662,6 +722,7 @@ class OzonUpdater:
                         api_url,
                         timeout=aiohttp.ClientTimeout(total=15),
                         proxy=request_proxy,
+                        allow_redirects=False,
                     ) as resp:
                         latency_ms = int((perf_counter() - t0) * 1000)
                         text = await resp.text()

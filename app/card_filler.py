@@ -1,7 +1,9 @@
 # @skills: ozon-card-draft-builder, ozon-card-ai-enhancement, card-profile-yaml, card-quality-scoring, card-finalization-pipeline
 import hashlib
+import html
 import io
 import json
+import math
 import re
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -14,6 +16,7 @@ from openpyxl.utils import get_column_letter
 
 from app.ai_client import ai_is_available, ask_ai
 from app.config import logger
+from app.exports.safety import sanitize_spreadsheet_cell
 
 
 @dataclass(slots=True)
@@ -38,6 +41,8 @@ class OzonCardDraft:
     competitor_summary: str = ""
     selling_points: list[str] = field(default_factory=list)
     source_text: str = ""
+    # Research references only; never included in the marketplace import payload.
+    competitors: list[dict] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -61,7 +66,7 @@ def build_ozon_card_draft(task: str) -> OzonCardDraft:
     text = _normalize_b6_notation(_clean(task))
     urls = _extract_urls(text)
     price = _extract_price(text)
-    old_price = _extract_old_price(text, price) or (round(price * 1.25) if price else None)
+    old_price = _extract_old_price(text, price)
     brand = _extract_value(text, ["бренд", "brand"]) or "Нет бренда"
     category = _extract_value(text, ["категория", "category"]) or _guess_category(text)
     if category:
@@ -127,8 +132,6 @@ def finalize_ozon_card_draft(draft: OzonCardDraft) -> OzonCardDraft:
     draft.old_price = (
         draft.old_price if not draft.price or not draft.old_price or draft.old_price > draft.price else None
     )
-    if draft.old_price is None and draft.price:
-        draft.old_price = round(draft.price * 1.25)
     return draft
 
 
@@ -336,7 +339,7 @@ def export_ozon_card_xlsx(draft: OzonCardDraft) -> io.BytesIO:
 
     for idx, row in enumerate(rows, start + 1):
         for col, value in enumerate(row, 1):
-            cell = ws.cell(idx, col, value)
+            cell = ws.cell(idx, col, sanitize_spreadsheet_cell(value))
             cell.alignment = Alignment(vertical="top", wrap_text=True)
 
     attr_start = start + len(rows) + 3
@@ -347,14 +350,15 @@ def export_ozon_card_xlsx(draft: OzonCardDraft) -> io.BytesIO:
     ws.cell(attr_start + 1, 2).fill = PatternFill("solid", fgColor="059669")
 
     for row_idx, (key, value) in enumerate(sorted(draft.attributes.items()), attr_start + 2):
-        ws.cell(row_idx, 1, key)
-        ws.cell(row_idx, 2, value)
+        ws.cell(row_idx, 1, sanitize_spreadsheet_cell(key))
+        ws.cell(row_idx, 2, sanitize_spreadsheet_cell(value))
 
     widths = {1: 22, 2: 64, 3: 44}
     for col_idx, width in widths.items():
         ws.column_dimensions[get_column_letter(col_idx)].width = width
     ws.freeze_panes = "A2"
 
+    _write_competitor_sheet(wb, [(1, draft)])
     buf = io.BytesIO()
     wb.save(buf)
     buf.name = f"ozon_card_{draft.offer_id}.xlsx"
@@ -456,7 +460,7 @@ def export_ozon_cards_batch_xlsx(items: list[OzonCardBatchItem]) -> io.BytesIO:
             item.source,
             item.message,
         ]
-        ws_cards.append(row)
+        ws_cards.append([sanitize_spreadsheet_cell(value) for value in row])
 
     attr_headers = ["№", "Артикул", "Название", "Характеристика", "Значение"]
     _write_header_row(ws_attrs, attr_headers)
@@ -464,16 +468,96 @@ def export_ozon_cards_batch_xlsx(items: list[OzonCardBatchItem]) -> io.BytesIO:
         if not item.draft:
             continue
         for key, value in sorted(item.draft.attributes.items()):
-            ws_attrs.append([idx, item.draft.offer_id, item.draft.name, key, value])
+            ws_attrs.append(
+                [sanitize_spreadsheet_cell(cell) for cell in [idx, item.draft.offer_id, item.draft.name, key, value]]
+            )
 
     _style_batch_sheet(ws_cards)
     _style_batch_sheet(ws_attrs)
+    _write_competitor_sheet(wb, [(idx, item.draft) for idx, item in enumerate(items, 1) if item.draft])
 
     buf = io.BytesIO()
     wb.save(buf)
     buf.name = f"ozon_cards_batch_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
     buf.seek(0)
     return buf
+
+
+_REFERENCE_FIELDS = (
+    "marketplace",
+    "name",
+    "price",
+    "old_price",
+    "discount_pct",
+    "rating",
+    "reviews_count",
+    "availability",
+    "seller_name",
+    "url",
+    "image_url",
+)
+
+
+def _competitor_reference(item: dict) -> dict:
+    reference = {}
+    for key in _REFERENCE_FIELDS:
+        value = item.get(key)
+        if key in {"price", "old_price", "discount_pct", "rating", "reviews_count"}:
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+                value = None
+        elif key in {"url", "image_url"}:
+            if isinstance(value, str) and len(value) <= 2048:
+                try:
+                    parsed = urlparse(value)
+                    if (
+                        parsed.scheme not in {"https", "http"}
+                        or not parsed.hostname
+                        or parsed.username
+                        or parsed.password
+                    ):
+                        value = None
+                except ValueError:
+                    value = None
+            else:
+                value = None
+        else:
+            value = value[:200] if isinstance(value, str) else None
+        reference[key] = value
+    return reference
+
+
+def _write_competitor_sheet(wb, drafts: list[tuple[int, OzonCardDraft]]) -> None:
+    sheet = wb.create_sheet("Конкуренты")
+    _write_header_row(
+        sheet,
+        [
+            "№ карточки",
+            "Артикул",
+            "Площадка",
+            "Конкурент (справочно)",
+            "Цена, ₽",
+            "Старая цена, ₽",
+            "Скидка, %",
+            "Рейтинг",
+            "Отзывы",
+            "Наличие",
+            "Продавец",
+            "Ссылка на товар",
+            "Фото конкурента (только справочно)",
+        ],
+    )
+    for index, draft in drafts:
+        for reference in draft.competitors:
+            safe = _competitor_reference(reference)
+            sheet.append(
+                [
+                    sanitize_spreadsheet_cell(value)
+                    for value in [index, draft.offer_id, *(safe[key] for key in _REFERENCE_FIELDS)]
+                ]
+            )
+    _style_batch_sheet(sheet)
+    for col, width in enumerate((12, 24, 18, 45, 14, 14, 12, 12, 12, 18, 24, 65, 65), 1):
+        sheet.column_dimensions[get_column_letter(col)].width = width
 
 
 def format_ozon_card_preview(draft: OzonCardDraft) -> str:
@@ -500,14 +584,15 @@ def format_ozon_card_preview(draft: OzonCardDraft) -> str:
     )
     return (
         "<b>Черновик карточки Ozon готов</b>\n\n"
-        f"<b>Название:</b> {draft.name}\n"
-        f"<b>Категория:</b> {draft.category_hint or 'нужно уточнить'}\n"
-        f"<b>Артикул:</b> <code>{draft.offer_id}</code>\n"
+        f"<b>Название:</b> {html.escape(draft.name)}\n"
+        f"<b>Категория:</b> {html.escape(draft.category_hint or 'нужно уточнить')}\n"
+        f"<b>Артикул:</b> <code>{html.escape(draft.offer_id)}</code>\n"
         f"<b>Цена:</b> {draft.price or 'не указана'} ₽\n"
-        f"<b>Бренд:</b> {draft.brand}\n"
+        f"<b>Бренд:</b> {html.escape(draft.brand)}\n"
         f"<b>Оценка качества:</b> {quality.score}/100\n"
         f"<b>Характеристик:</b> {len(draft.attributes)}\n"
         f"<b>Фото:</b> {len(draft.images)}\n"
+        f"<b>Конкуренты (справочно):</b> {html.escape(draft.competitor_summary or 'данные не получены')}\n"
         f"<b>Статус:</b> {readiness}\n"
         f"<b>Что проверить:</b> {missing_text}\n\n"
         f"{next_steps}"
@@ -536,7 +621,7 @@ def format_ozon_batch_preview(items: list[OzonCardBatchItem]) -> str:
         f"<b>Можно проверять:</b> {counts['ready']}\n"
         f"<b>Нужна доработка:</b> {counts['needs_review']}\n"
         f"<b>Ошибки:</b> {counts['error']}\n\n"
-        f"<b>Что требует внимания:</b>\n{problems_text}\n\n"
+        f"<b>Что требует внимания:</b>\n{html.escape(problems_text)}\n\n"
         "Что дальше: откройте общий XLSX, начните с листа «Сводка», затем на листе «Карточки» "
         "отфильтруйте «Нужна доработка». JSON прикладываю как технический файл под будущую API-загрузку."
     )
@@ -962,6 +1047,13 @@ def _extract_value(text: str, keys: list[str]) -> str | None:
 
 
 def _extract_price(text: str) -> int | None:
+    # Explicit former prices are not current offer prices.
+    text = re.sub(
+        r"(?:старая цена|old_price|old price|до скидки|было)\s*[:=-]?\s*[\d \u00a0]{1,12}(?:₽|руб|р)?",
+        "",
+        text,
+        flags=re.I,
+    )
     patterns = [
         r"(?:цена|стоимость)\s*[:=-]?\s*([\d\s]{2,8})(?:₽|руб|р)?",
         r"(?:за|по)\s*([\d\s]{2,8})(?:₽|руб|р)?",
@@ -1385,7 +1477,8 @@ def _apply_competitor_context(draft: OzonCardDraft, competitors: list[dict]) -> 
     if not competitors:
         return
 
-    prices = [item["price"] for item in competitors if isinstance(item.get("price"), int)]
+    draft.competitors = [_competitor_reference(item) for item in competitors[:30]]
+    prices = [item["price"] for item in draft.competitors if type(item.get("price")) is int]
     words = _top_competitor_words(competitors)
     for word, _ in words[:10]:
         if word not in draft.keywords:

@@ -350,3 +350,9 @@ Avoid this:
 - Seller API validation for Ozon cards.
 - Safe live smoke checks and demo datasets.
 - Deployment packaging and product documentation.
+
+### Optional GNOME desktop proxy bypass
+
+The application does not modify desktop proxy settings by default. On POSIX GNOME only, an operator who explicitly accepts a temporary desktop-wide change may set `MARKETMIND_BYPASS_SYSTEM_PROXY=1`. The app holds a per-user lock and records the previous mode under `~/.marketmind-system-proxy/` before disabling the proxy. A later opted-in invocation attempts recovery if a previous run was interrupted. Check your desktop proxy manually if recovery reports a failure. Never enable this on a managed machine without permission.
+
+Ozon competitor references in draft spreadsheets are research-only; their photos and prices are not verified facts about the draft product. Former prices are left blank unless explicitly supplied.

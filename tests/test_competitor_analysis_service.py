@@ -21,6 +21,10 @@ class CompetitorAnalysisServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.products.schema import UnifiedProduct
         from app.projects.service import ProjectService
 
+        self.ozon_api = AsyncMock(return_value=None)
+        patcher = patch("app.parsers.ozon.OzonParser._fetch_api_data", self.ozon_api)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.db = Database()
         await self.db.init()
         self.store = CompetitorSnapshotStore(self.db)
@@ -153,6 +157,34 @@ class CompetitorAnalysisServiceTests(unittest.IsolatedAsyncioTestCase):
             await service.refresh_competitors(self.project.project_id, self.product_id)
 
         self.assertEqual(mock_reviews.await_count, 3)  # _MAX_WB_REVIEWS_FETCHED
+
+    async def test_ozon_review_enrichment_is_bounded_and_preserves_original_fields(self):
+        from app.competitor_analysis.service import CompetitorAnalysisService
+
+        products = [self._ozon_product(f"Термокружка Ozon {i}") for i in range(3)]
+        self.ozon_api.return_value = {"rating": 4.8, "reviews_count": 153, "reviews": ["Good"]}
+        with patch(
+            "app.competitor_analysis.service.search_all_marketplaces",
+            new=AsyncMock(return_value={"ozon": products}),
+        ):
+            _, records = await CompetitorAnalysisService(self.db).refresh_competitors(
+                self.project.project_id, self.product_id
+            )
+        self.assertEqual(self.ozon_api.await_count, 2)
+        self.assertEqual(records[0].rating, 4.8)
+        self.assertEqual(records[0].reviews_count, 153)
+        self.assertEqual(self.store.reviews_of(records[0]), ["Good"])
+        self.assertIsNone(records[2].rating)
+        self.assertEqual(records[0].price, 1100)
+
+    async def test_ozon_review_enrichment_rejects_non_product_url(self):
+        from dataclasses import replace
+
+        from app.competitor_analysis.service import CompetitorAnalysisService
+
+        products = [replace(self._ozon_product("Термокружка"), url="https://ozon.ru.evil.test/product/1")]
+        await CompetitorAnalysisService._attach_ozon_review_signals(products, limit=2)
+        self.ozon_api.assert_not_awaited()
 
     async def test_no_wb_results_skips_review_fetch(self):
         from app.competitor_analysis.service import CompetitorAnalysisService
