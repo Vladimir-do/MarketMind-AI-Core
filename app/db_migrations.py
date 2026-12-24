@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,10 +74,39 @@ def migration_status(database_url: str = DATABASE_URL) -> MigrationStatus:
     )
 
 
+def _bootstrap_unversioned_sqlite(url: str, revision: str) -> None:
+    if revision != "head":
+        raise ValueError("An unversioned local SQLite database can only be bootstrapped to Alembic head")
+
+    import app.database.core as database_core
+
+    previous_url = database_core.DATABASE_URL
+    database_core.DATABASE_URL = url
+
+    async def initialize():
+        database = database_core.Database()
+        try:
+            await database.init()
+        finally:
+            await database._engine.dispose()
+
+    try:
+        asyncio.run(initialize())
+    finally:
+        database_core.DATABASE_URL = previous_url
+
+    command.stamp(alembic_config(url), revision)
+
+
 def upgrade_database(database_url: str = DATABASE_URL, revision: str = "head") -> MigrationStatus:
     url = database_url
     if url.startswith("sqlite+aiosqlite:///"):
         path = Path(url.removeprefix("sqlite+aiosqlite:///"))
         path.parent.mkdir(parents=True, exist_ok=True)
-    command.upgrade(alembic_config(url), revision)
+        if current_revision(url) == "not initialized":
+            _bootstrap_unversioned_sqlite(url, revision)
+        else:
+            command.upgrade(alembic_config(url), revision)
+    else:
+        command.upgrade(alembic_config(url), revision)
     return migration_status(url)
