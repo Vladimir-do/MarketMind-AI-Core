@@ -110,7 +110,9 @@ async def test_batch_card_url_does_not_add_product_to_monitoring_db(monkeypatch)
         url=source,
     )
     fetch = AsyncMock(return_value=parsed)
-    monkeypatch.setattr(handlers, "fetch_product_auto", fetch, raising=False)
+    wait_for_marketplace = AsyncMock()
+    monkeypatch.setattr(handlers, "fetch_product_auto", fetch)
+    monkeypatch.setattr(handlers, "_wait_marketplace_window", wait_for_marketplace)
     monkeypatch.setattr(handlers, "_search_competitors_with_fallback", AsyncMock(return_value=[]))
     monkeypatch.setattr(card_filler, "build_ozon_card_draft", lambda task: SimpleNamespace(name=task))
     monkeypatch.setattr(card_filler, "build_ozon_card_search_query", lambda draft: draft.name)
@@ -138,6 +140,8 @@ async def test_batch_card_url_does_not_add_product_to_monitoring_db(monkeypatch)
     )
 
     fetch.assert_awaited_once_with(source)
+    wait_for_marketplace.assert_awaited_once()
+    assert wait_for_marketplace.await_args.args[0] == "ozon"
     db.get_product_by_hash.assert_awaited_once()
     db.get_last_price.assert_not_awaited()
     assert "Капсулы для иммунитета" in tasks[0]
