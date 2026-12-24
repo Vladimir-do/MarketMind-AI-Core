@@ -15,6 +15,14 @@ export OZON_SKIP_BROWSER_AFTER_API_BLOCK="${OZON_SKIP_BROWSER_AFTER_API_BLOCK:-1
 
 RUNTIME_DIR="$("$PYTHON_BIN" -c 'from app.config import RUNTIME_DATA_DIR; print(RUNTIME_DATA_DIR)')"
 "$PYTHON_BIN" -m app.runtime_cli init
+if ! "$PYTHON_BIN" -m app.runtime_cli backup-if-needed; then
+  echo "Не удалось создать резервную копию. MarketMind не запущен." >&2
+  exit 1
+fi
+if ! "$PYTHON_BIN" -m app.runtime_cli db-upgrade; then
+  echo "Не удалось обновить схему базы данных. MarketMind не запущен." >&2
+  exit 1
+fi
 
 pause() {
   echo
@@ -25,10 +33,6 @@ run_planned() { bash "$ROOT_DIR/scripts/planned_marketmind_run.sh"; }
 
 run_web() {
   local port="${MARKETMIND_WEB_PORT:-8000}"
-  if ! "$PYTHON_BIN" -m app.runtime_cli backup-if-needed; then
-    echo "Не удалось создать резервную копию. Веб-интерфейс не запущен." >&2
-    return 1
-  fi
   echo "Веб-интерфейс: http://127.0.0.1:$port"
   echo "Остановка: Ctrl+C"
   "$PYTHON_BIN" -m app.main --web --host 127.0.0.1 --port "$port"
@@ -47,7 +51,6 @@ run_ozon_login() { "$PYTHON_BIN" -m app.main --ozon-login; }
 # Non-interactive startup is useful for service managers and release smoke tests.
 if [[ "${1:-}" == "--web" && $# == 1 ]]; then
   port="${MARKETMIND_WEB_PORT:-8000}"
-  "$PYTHON_BIN" -m app.runtime_cli backup-if-needed
   exec "$PYTHON_BIN" -m app.main --web --host 127.0.0.1 --port "$port"
 elif [[ $# != 0 ]]; then
   echo "Usage: bash start_marketmind.sh [--web]" >&2
