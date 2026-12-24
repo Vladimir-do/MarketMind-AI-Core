@@ -20,7 +20,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Import DATABASE_URL from app.config and set it in alembic config
+# Prefer the URL supplied by alembic_config; fall back for direct invocation.
 database_url = config.get_main_option("sqlalchemy.url")
 if not database_url:
     from app.config import DATABASE_URL  # noqa: E402
