@@ -107,3 +107,25 @@ def test_search_fetches_individual_offers_and_disallows_redirects():
         assert recorder.await_args.kwargs["status"] == "ok"
 
     asyncio.run(run())
+
+def test_product_fetch_disallows_redirects_to_untrusted_hosts():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    async def run():
+        response = MagicMock(status=302)
+        response.__aenter__ = AsyncMock(return_value=response)
+        response.__aexit__ = AsyncMock(return_value=False)
+        session = MagicMock()
+        session.__aenter__ = AsyncMock(return_value=session)
+        session.__aexit__ = AsyncMock(return_value=False)
+        session.get.return_value = response
+        with patch("app.parsers.yandex_market.aiohttp.ClientSession", return_value=session):
+            result = await YandexMarketParser().fetch_product(
+                "https://market.yandex.ru/card/example/123"
+            )
+        assert result is None
+        assert session.get.call_args.kwargs["allow_redirects"] is False
+
+    asyncio.run(run())
+
