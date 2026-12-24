@@ -39,8 +39,9 @@ class DatabaseMigrationTests(unittest.TestCase):
         self.assertTrue(status.is_current)
 
 
-
     def test_upgrade_bootstraps_existing_unversioned_sqlite_database_and_uses_explicit_url(self):
+        from app.db_migrations import upgrade_database
+
         other_path = Path(self.tmp.name) / "legacy-existing.db"
         other_url = f"sqlite+aiosqlite:///{other_path.as_posix()}"
         with sqlite3.connect(other_path) as connection:
