@@ -13,8 +13,8 @@ from app.telegram_card_tasks import (
     build_card_task_from_url as _build_card_task_from_url,
 )
 from app.telegram_marketplace_utils import _search_competitors_with_fallback, build_competitor_search_status
+from app.parsers.router import fetch_product_auto
 from app.telegram_url_utils import extract_supported_urls
-from app.worker import worker_add_urls
 
 if TYPE_CHECKING:
     from app.database import Database
@@ -182,14 +182,6 @@ async def generate_ozon_batch_card_files(
             "Яндекс Маркет проверяется для первых трёх позиций.",
             parse_mode="HTML",
         )
-        url_sources = [source for source in sources if extract_supported_urls(source)]
-        if url_sources:
-
-            async def quiet_notify(_text: str):
-                return None
-
-            await worker_add_urls(db, url_sources, quiet_notify, proxy=PROXY if PROXY else None)
-
         for index, source in enumerate(sources, start=1):
             try:
                 task = source
@@ -198,8 +190,17 @@ async def generate_ozon_batch_card_files(
                 if source_urls:
                     product = await db.get_product_by_hash(url_to_hash(source_urls[0]))
                     if not product:
-                        task = _build_card_task_from_url(source_urls[0])
-                        fallback_message = "Данные восстановлены из URL, проверить вручную"
+                        try:
+                            parsed = await fetch_product_auto(source_urls[0])
+                        except Exception:
+                            logger.warning("Batch card source fetch failed for %s", source_urls[0], exc_info=True)
+                            parsed = None
+                        if parsed:
+                            task = _build_card_task_from_product_data(parsed)
+                            fallback_message = ""
+                        else:
+                            task = _build_card_task_from_url(source_urls[0])
+                            fallback_message = "Данные восстановлены из URL, проверить вручную"
                     else:
                         last_price = await db.get_last_price(product.id)
                         task = _build_card_task_from_product(product, last_price.price if last_price else None)
