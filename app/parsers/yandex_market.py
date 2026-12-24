@@ -375,6 +375,7 @@ class YandexMarketParser(BaseParser):
                 return []
         return []
 
+
 def _headers(url: str) -> dict[str, str]:
     return {
         "User-Agent": (
