@@ -154,8 +154,8 @@ class OzonParser(BaseParser):
             )
             await ctx.add_init_script(BROWSER_INIT_SCRIPT)
             page = await ctx.new_page()
-            await page.route("**/*", _guard_ozon_navigation)
             try:
+                await page.route("**/*", _guard_ozon_navigation)
                 for attempt in range(RETRY_ATTEMPTS):
                     try:
                         if attempt == 0:
