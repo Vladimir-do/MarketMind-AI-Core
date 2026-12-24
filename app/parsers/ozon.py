@@ -5,10 +5,11 @@ ozon.py — парсер Озон через Playwright (ninja-режим).
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import os
 import random
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlparse, urlsplit
 
 import aiohttp
 
@@ -27,10 +28,26 @@ from app.updater import (
 from app.utils.error_research import research_parse_failure
 from app.utils.urls import is_ozon_url
 
+def _is_private_literal_url(url: str) -> bool:
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".").lower()
+        if not host or host in {"localhost", "localhost.localdomain"}:
+            return True
+        try:
+            address = ipaddress.ip_address(host.split("%", 1)[0])
+        except ValueError:
+            return False
+        return not address.is_global
+    except ValueError:
+        return True
+
+
 async def _guard_ozon_navigation(route) -> None:
-    """Prevent top-level browser navigations from leaving trusted Ozon hosts."""
+    """Block private literal targets and top-level navigations outside Ozon."""
     request = route.request
-    if request.is_navigation_request() and not is_ozon_url(request.url):
+    if _is_private_literal_url(request.url) or (
+        request.is_navigation_request() and not is_ozon_url(request.url)
+    ):
         await route.abort()
         return
     await route.continue_()
