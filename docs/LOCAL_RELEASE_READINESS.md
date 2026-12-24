@@ -69,6 +69,16 @@ Release branch: `release/local-stabilization`, draft PR [#7](https://github.com/
 
 **Upgrade warning:** older launchers could override runtime paths from .env. Before running the revised launcher, verify the existing actual SQLite and workspace locations, back them up, and explicitly configure the desired paths. No automatic data relocation is performed. New generic remote HTML requests are direct public HTTP(S), standard ports, bounded responses only; use a supplied HTML fixture for private/local pages rather than making server-side requests to local services.
 
+**Legacy SQLite schema compatibility:** this candidate now applies idempotent additive
+compatibility migrations during `Database.init()` for the project-card columns,
+project import/export metadata columns and composite indexes introduced after
+older local databases were created. Existing rows are retained; the regression
+test starts from a synthetic pre-migration schema, checks the added columns and
+indexes, verifies existing rows/defaults and repeats startup. This compatibility
+path is for local SQLite only; it does not replace Alembic for managed database
+engines. Back up the real database and rehearse the upgrade on a copy before
+switching the launcher to it.
+
 ### Cross-platform CI baseline
 
 CI for `33ad609d196edaaf3246abbc01c43b9c7c490413`:
