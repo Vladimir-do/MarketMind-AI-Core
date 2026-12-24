@@ -49,6 +49,9 @@ class _FakeGeminiSession:
 
 
 class AiClientTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"AI_ENABLED": "1"}))
+
     async def test_missing_grok_key_reports_configuration_error(self):
         with patch.object(ai_client, "AI_PROVIDER", "grok"), patch.object(ai_client, "GROK_API_KEY", ""):
             self.assertFalse(ai_client.ai_is_available())

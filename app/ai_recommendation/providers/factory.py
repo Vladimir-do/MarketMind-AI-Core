@@ -5,15 +5,14 @@ from __future__ import annotations
 import enum
 import logging
 import os
-from typing import TYPE_CHECKING
 
+from app.ai_recommendation.provider import AIResponse
 from app.ai_recommendation.providers.anthropic_provider import DEFAULT_ANTHROPIC_MODEL, AnthropicProvider
+from app.ai_recommendation.providers.base import BaseAIProvider
 from app.ai_recommendation.providers.models import DEFAULT_GEMINI_MODEL, DEFAULT_GROK_MODEL, DEFAULT_GROQ_MODEL
 from app.ai_recommendation.providers.ollama_provider import OllamaProvider
 from app.ai_recommendation.providers.openai_compatible import OpenAICompatibleProvider
-
-if TYPE_CHECKING:
-    from app.ai_recommendation.providers.base import BaseAIProvider
+from app.config import ai_requests_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +89,24 @@ def create_provider(provider_type: ProviderType, **kwargs) -> BaseAIProvider:
     )
 
 
+class _DisabledProvider(BaseAIProvider):
+    """No network requests, including callers that skip is_available()."""
+
+    def name(self) -> str:
+        return "disabled"
+
+    async def complete(
+        self, prompt: str, system: str = "", max_tokens: int = 2048, temperature: float = 0.3
+    ) -> AIResponse:
+        return AIResponse(
+            text="", model="", error_type="AI_DISABLED", error_message="Set AI_ENABLED=1 to enable configured AI"
+        )
+
+
 def create_configured_provider() -> BaseAIProvider:
-    """Create the provider specified by AI_PROVIDER env var."""
+    """Create the configured provider only when AI is explicitly enabled."""
+    if not ai_requests_enabled():
+        return _DisabledProvider()
     # Default must match app.config.AI_PROVIDER's default ("grok") -- this
     # reads os.environ directly (rather than importing app.config.AI_PROVIDER)
     # so it stays responsive to env vars set after app.config was imported.

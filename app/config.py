@@ -111,7 +111,14 @@ GROK_API_KEY: str = os.getenv("GROK_API_KEY", "")
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
 AI_PROVIDER: str = os.getenv("AI_PROVIDER", "grok")  # grok / claude / gemini
-AI_ENABLED: bool = _env_bool("AI_ENABLED", "0")
+
+
+def ai_requests_enabled() -> bool:
+    """Configured external AI is opt-in, even when API keys are present."""
+    return _env_bool("AI_ENABLED", "0")
+
+
+AI_ENABLED: bool = ai_requests_enabled()
 
 # ── AI provider keys ─────────────────────────────────────────────────────────
 OPENAI_API_KEY: str = os.getenv("OPENAI_API_KEY", "")

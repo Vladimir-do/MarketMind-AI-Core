@@ -6,12 +6,22 @@ from urllib.parse import quote
 import aiohttp
 
 from app.ai_recommendation.providers.models import DEFAULT_GEMINI_MODEL, DEFAULT_GROK_MODEL, DEFAULT_GROQ_MODEL
-from app.config import AI_PROVIDER, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROK_API_KEY, GROQ_API_KEY, logger
+from app.config import (
+    AI_PROVIDER,
+    ANTHROPIC_API_KEY,
+    GEMINI_API_KEY,
+    GROK_API_KEY,
+    GROQ_API_KEY,
+    ai_requests_enabled,
+    logger,
+)
 
 DEFAULT_SYSTEM_PROMPT = "Ты эксперт по анализу цен на маркетплейсах. Отвечай кратко, по делу, на русском языке."
 
 
 def ai_is_available() -> bool:
+    if not ai_requests_enabled():
+        return False
     provider = AI_PROVIDER.strip().lower()
     if provider == "claude":
         return bool(ANTHROPIC_API_KEY)
@@ -25,6 +35,8 @@ def ai_is_available() -> bool:
 
 
 def ai_missing_message() -> str:
+    if not ai_requests_enabled():
+        return "AI недоступен: задайте AI_ENABLED=1 для явного включения."
     provider = AI_PROVIDER.strip().lower()
     if provider == "claude":
         return "AI недоступен: добавьте ANTHROPIC_API_KEY в .env"
@@ -43,6 +55,8 @@ async def ask_ai(
     system: str = DEFAULT_SYSTEM_PROMPT,
     max_tokens: int = 800,
 ) -> str:
+    if not ai_requests_enabled():
+        return ai_missing_message()
     provider = AI_PROVIDER.strip().lower()
     if provider == "claude":
         return await _ask_claude(prompt, system=system, max_tokens=max_tokens)

@@ -234,6 +234,9 @@ class TestOllamaProvider(unittest.TestCase):
 
 
 class TestFactory(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict("os.environ", {"AI_ENABLED": "1"}))
+
     @patch.dict("os.environ", {"AI_PROVIDER": "deepseek", "DEEPSEEK_API_KEY": "sk-ds"})
     def test_create_configured_provider_deepseek(self):
         p = create_configured_provider()

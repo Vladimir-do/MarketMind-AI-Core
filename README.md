@@ -198,6 +198,9 @@ See [local release instructions](docs/LOCAL_RELEASE_READINESS.md).
 Copy `.env.example` to `.env` only if you need external integrations.
 Telegram polling requires `BOT_TOKEN` and your explicit `ADMIN_IDS`.
 Cloud AI providers are optional; AI suggestions require operator approval.
+The configured AI paths are disabled by default. Set `AI_ENABLED=1` to opt in
+only when you intend to enable your configured provider (including after an upgrade).
+A key alone does not enable automatic AI requests.
 For Claude, set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and optionally
 `ANTHROPIC_MODEL`; both AI paths default to `claude-haiku-4-5-20251001`.
 The other built-in defaults are `grok-4.7`, `gemini-3.5-flash-lite` and
