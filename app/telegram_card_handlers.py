@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from aiogram import Bot, types
 
-from app.config import PROXY
+from app.parsers.router import fetch_product_auto
 from app.telegram_card_tasks import (
     build_card_task_from_product as _build_card_task_from_product,
 )
@@ -13,7 +13,6 @@ from app.telegram_card_tasks import (
     build_card_task_from_url as _build_card_task_from_url,
 )
 from app.telegram_marketplace_utils import _search_competitors_with_fallback, build_competitor_search_status
-from app.parsers.router import fetch_product_auto
 from app.telegram_url_utils import extract_supported_urls
 
 if TYPE_CHECKING:
