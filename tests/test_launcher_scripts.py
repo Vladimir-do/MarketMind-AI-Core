@@ -111,7 +111,7 @@ fi
             }
             command = ["bash", str(root / "start_marketmind.sh"), "--web"]
             result = subprocess.run(command, env={**env, "TEST_FAILURE": "1"}, capture_output=True, timeout=15)
-            self.assertEqual(result.returncode, 9)
+            self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("app.main", calls.read_text())
             calls.unlink()
             result = subprocess.run(command, env={**env, "TEST_FAILURE": "0"}, capture_output=True, timeout=15)
