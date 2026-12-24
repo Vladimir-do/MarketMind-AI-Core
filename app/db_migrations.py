@@ -87,6 +87,9 @@ def _bootstrap_unversioned_sqlite(url: str, revision: str) -> None:
         database = database_core.Database()
         try:
             await database.init()
+            # Release SQLite WAL handles before returning control to callers (notably Windows).
+            async with database._engine.connect() as connection:
+                await connection.exec_driver_sql("PRAGMA journal_mode=DELETE")
         finally:
             await database._engine.dispose()
 
