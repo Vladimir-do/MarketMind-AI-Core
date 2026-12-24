@@ -286,49 +286,90 @@ class YandexMarketParser(BaseParser):
         url = f"https://market.yandex.ru/search?text={quote_plus(query)}"
         if max_results <= 0 or not query.strip():
             return []
-        started = perf_counter()
-        status = None
-        try:
-            async with (
-                aiohttp.ClientSession(headers=_headers(url)) as session,
-                session.get(url, timeout=aiohttp.ClientTimeout(total=30), allow_redirects=False) as response,
-            ):
-                status = response.status
-                if status != 200:
-                    await self._record_attempt(
-                        url=url,
-                        source="search_jsonld",
-                        status="blocked" if status in (403, 429) else "http_error",
-                        http_status=status,
-                        latency_ms=int((perf_counter() - started) * 1000),
+        for attempt in range(MAX_FETCH_ATTEMPTS):
+            status = None
+            attempt_started = perf_counter()
+            try:
+                async with (
+                    aiohttp.ClientSession(headers=_headers(url)) as session,
+                    session.get(
+                        url,
+                        timeout=aiohttp.ClientTimeout(total=30),
+                        allow_redirects=False,
+                    ) as response,
+                ):
+                    status = response.status
+                    if status >= 500 and attempt + 1 < MAX_FETCH_ATTEMPTS:
+                        await self._record_attempt(
+                            url=url,
+                            source="search_jsonld",
+                            status="http_error",
+                            http_status=status,
+                            latency_ms=int((perf_counter() - attempt_started) * 1000),
+                        )
+                        delay = RETRY_BASE_DELAY_SECONDS * (2**attempt)
+                        logger.warning(
+                            "Yandex Market search temporary server error: "
+                            f"status={status}, attempt={attempt + 1}/{MAX_FETCH_ATTEMPTS}; "
+                            f"retrying in {delay:.1f}s"
+                        )
+                        await asyncio.sleep(delay)
+                        continue
+                    if status != 200:
+                        await self._record_attempt(
+                            url=url,
+                            source="search_jsonld",
+                            status="blocked" if status in (403, 429) else "http_error",
+                            http_status=status,
+                            latency_ms=int((perf_counter() - attempt_started) * 1000),
+                        )
+                        return []
+                    data = bytearray()
+                    async for chunk in response.content.iter_chunked(64 * 1024):
+                        data.extend(chunk)
+                        if len(data) > MAX_SEARCH_HTML_BYTES:
+                            raise ValueError("Yandex Market search HTML exceeds size limit")
+                    html = data.decode(response.charset or "utf-8", errors="replace")
+                results = parse_yandex_market_search_html(html, max_results)
+                await self._record_attempt(
+                    url=url,
+                    source="search_jsonld",
+                    status="ok" if results else ("blocked" if _looks_blocked(html.lower()) else "parse_error"),
+                    http_status=status,
+                    latency_ms=int((perf_counter() - attempt_started) * 1000),
+                )
+                return results
+            except (aiohttp.ClientError, TimeoutError) as exc:
+                latency_ms = int((perf_counter() - attempt_started) * 1000)
+                await self._record_attempt(
+                    url=url,
+                    source="search_jsonld",
+                    status="error",
+                    http_status=status,
+                    latency_ms=latency_ms,
+                    error=exc,
+                )
+                if attempt + 1 < MAX_FETCH_ATTEMPTS:
+                    delay = RETRY_BASE_DELAY_SECONDS * (2**attempt)
+                    logger.warning(
+                        "Yandex Market search temporary network error: "
+                        f"{type(exc).__name__}, attempt={attempt + 1}/{MAX_FETCH_ATTEMPTS}; "
+                        f"retrying in {delay:.1f}s"
                     )
-                    return []
-                data = bytearray()
-                async for chunk in response.content.iter_chunked(64 * 1024):
-                    data.extend(chunk)
-                    if len(data) > MAX_SEARCH_HTML_BYTES:
-                        raise ValueError("Yandex Market search HTML exceeds size limit")
-                html = data.decode(response.charset or "utf-8", errors="replace")
-            results = parse_yandex_market_search_html(html, max_results)
-            await self._record_attempt(
-                url=url,
-                source="search_jsonld",
-                status="ok" if results else ("blocked" if _looks_blocked(html.lower()) else "parse_error"),
-                http_status=status,
-                latency_ms=int((perf_counter() - started) * 1000),
-            )
-            return results
-        except (aiohttp.ClientError, TimeoutError, ValueError, LookupError) as exc:
-            await self._record_attempt(
-                url=url,
-                source="search_jsonld",
-                status="error",
-                http_status=status,
-                latency_ms=int((perf_counter() - started) * 1000),
-                error=exc,
-            )
-            return []
-
+                    await asyncio.sleep(delay)
+                    continue
+                return []
+            except (ValueError, LookupError) as exc:
+                await self._record_attempt(
+                    url=url,
+                    source="search_jsonld",
+                    status="error",
+                    http_status=status,
+                    latency_ms=int((perf_counter() - attempt_started) * 1000),
+                    error=exc,
+                )
+                return []
+        return []
 
 def _headers(url: str) -> dict[str, str]:
     return {
