@@ -132,9 +132,7 @@ class Database:
         column_migrations = {
             "product_card_drafts": {
                 "project_id": "VARCHAR(64)",
-                "project_product_id": (
-                    "VARCHAR(64)"
-                ),
+                "project_product_id": "VARCHAR(64)",
             },
             "product_card_versions": {
                 "project_id": "VARCHAR(64)",
