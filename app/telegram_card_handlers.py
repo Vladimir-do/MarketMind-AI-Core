@@ -12,7 +12,7 @@ from app.telegram_card_tasks import (
 from app.telegram_card_tasks import (
     build_card_task_from_url as _build_card_task_from_url,
 )
-from app.telegram_marketplace_utils import _search_competitors_with_fallback
+from app.telegram_marketplace_utils import _search_competitors_with_fallback, build_competitor_search_status
 from app.telegram_url_utils import extract_supported_urls
 from app.worker import worker_add_urls
 
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-MAX_BATCH_CARD_SOURCES = 300
+MAX_BATCH_CARD_SOURCES = 30
 
 
 def _split_batch_card_sources(text: str) -> list[str]:
@@ -105,7 +105,7 @@ async def generate_ozon_card_files(
         try:
             search_query = build_ozon_card_search_query(base_draft)
             await message.answer(
-                f"🔎 Ищу конкурентов для карточки: <b>{search_query}</b>...",
+                build_competitor_search_status(search_query),
                 parse_mode="HTML",
             )
             competitors = await _search_competitors_with_fallback(search_query, max_per_site=8)
@@ -175,12 +175,13 @@ async def generate_ozon_batch_card_files(
         return await message.answer("⚠️ Парсер занят. Подождите.")
 
     await parser_lock.acquire()
-    await message.answer(
-        f"🍵 Принял товаров: <b>{len(sources)}</b>. Собираю пакет карточек в тихом режиме, можно идти пить чай.",
-        parse_mode="HTML",
-    )
     items = []
     try:
+        await message.answer(
+            f"🍵 Принял товаров: <b>{len(sources)}</b>. Собираю пакет карточек. "
+            "Яндекс Маркет проверяется для первых трёх позиций.",
+            parse_mode="HTML",
+        )
         url_sources = [source for source in sources if extract_supported_urls(source)]
         if url_sources:
 
@@ -189,7 +190,7 @@ async def generate_ozon_batch_card_files(
 
             await worker_add_urls(db, url_sources, quiet_notify, proxy=PROXY if PROXY else None)
 
-        for source in sources:
+        for index, source in enumerate(sources, start=1):
             try:
                 task = source
                 fallback_message = ""
@@ -210,6 +211,7 @@ async def generate_ozon_batch_card_files(
                     competitors = await _search_competitors_with_fallback(
                         build_ozon_card_search_query(base_draft),
                         max_per_site=8,
+                        exclude_marketplaces=() if index <= 3 else ("yandex_market",),
                     )
                 except Exception as e:
                     logger.warning(f"batch competitor search failed for {base_draft.name[:80]}: {e}")
@@ -236,9 +238,17 @@ async def generate_ozon_batch_card_files(
             except Exception as e:
                 logger.exception("Ошибка пакетной генерации карточки")
                 items.append(OzonCardBatchItem(None, source, "error", str(e)[:300]))
+            if index % 5 == 0:
+                await message.answer(f"Прогресс пакетной генерации: {index}/{len(sources)}")
     finally:
         parser_lock.release()
 
+    ready = sum(item.status == "ready" for item in items)
+    review = sum(item.status == "needs_review" for item in items)
+    errors = sum(item.status == "error" for item in items)
+    await message.answer(
+        f"Пакет завершён. Обработано: {len(items)}; готово: {ready}; на проверку: {review}; ошибок: {errors}."
+    )
     xlsx = export_ozon_cards_batch_xlsx(items)
     json_buf = export_ozon_cards_batch_json(items)
     await message.answer(format_ozon_batch_preview(items), parse_mode="HTML")

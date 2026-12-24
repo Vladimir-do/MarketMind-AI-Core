@@ -62,7 +62,8 @@ def create_app() -> FastAPI:
         try:
             yield
         finally:
-            await app.state.db._engine.dispose()
+            del app.state.db
+            await db._engine.dispose()
 
     app = FastAPI(title="MarketMind AI", version="0.1.0", lifespan=lifespan)
 
@@ -105,6 +106,7 @@ def create_app() -> FastAPI:
     from app.content_pipeline.routes import router as content_pipeline_router
     from app.web.routes.dashboard import router as dashboard_router
     from app.web.routes.editor import router as editor_router
+    from app.web.routes.health import router as health_router
     from app.web.routes.import_ import router as import_router
     from app.web.routes.product_detail import router as product_detail_router
     from app.web.routes.products import router as products_router
@@ -143,5 +145,6 @@ def create_app() -> FastAPI:
     app.include_router(analytics_router)
     app.include_router(reports_router)
     app.include_router(system_router)
+    app.include_router(health_router)
 
     return app
