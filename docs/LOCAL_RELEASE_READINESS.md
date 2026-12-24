@@ -69,15 +69,17 @@ Release branch: `release/local-stabilization`, draft PR [#7](https://github.com/
 
 **Upgrade warning:** older launchers could override runtime paths from .env. Before running the revised launcher, verify the existing actual SQLite and workspace locations, back them up, and explicitly configure the desired paths. No automatic data relocation is performed. New generic remote HTML requests are direct public HTTP(S), standard ports, bounded responses only; use a supplied HTML fixture for private/local pages rather than making server-side requests to local services.
 
-**Legacy SQLite schema compatibility:** this candidate now applies idempotent additive
-compatibility migrations during `Database.init()` for the project-card columns,
-project import/export metadata columns and composite indexes introduced after
-older local databases were created. Existing rows are retained; the regression
-test starts from a synthetic pre-migration schema, checks the added columns and
-indexes, verifies existing rows/defaults and repeats startup. This compatibility
-path is for local SQLite only; it does not replace Alembic for managed database
-engines. Back up the real database and rehearse the upgrade on a copy before
-switching the launcher to it.
+**Legacy SQLite schema compatibility:** Windows and Linux launchers now
+create a startup backup and run `runtime_cli db-upgrade` before starting the
+application. For an unversioned local SQLite database, this bootstraps the
+current metadata plus idempotent additive compatibility migrations for
+project-card columns, project import/export metadata and composite indexes,
+preserves existing rows, then stamps Alembic head. Already-versioned databases
+use normal Alembic upgrades. The Alembic environment respects the explicit
+database URL passed by the CLI. Regression tests cover legacy schema
+preservation, defaults, indexes and repeat startup. This compatibility
+bootstrap is SQLite-only; managed database engines use Alembic. Back up the
+real database and rehearse the upgrade on a copy before switching to it.
 
 ### Cross-platform CI baseline
 
