@@ -62,8 +62,10 @@ def create_app() -> FastAPI:
         try:
             yield
         finally:
+            # Backup restore can replace the app database during this lifespan.
+            current_db = app.state.db
             del app.state.db
-            await db._engine.dispose()
+            await current_db._engine.dispose()
 
     app = FastAPI(title="MarketMind AI", version="0.1.0", lifespan=lifespan)
 

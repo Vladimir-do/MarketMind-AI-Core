@@ -57,3 +57,11 @@ A static AST-name comparison also flagged additional divergent symbols. A name m
 - Full suite initiated before final small runtime redaction patch; its result must not be represented as an exact test of the final tree. Trigger fresh CI on the final commit.
 - Local test venv used system-site packages plus project requirements; clean archive install is a separate gate.
 - Binary history and the remaining semantic history review are not certified complete. This is a release **candidate**, not a stable tag.
+
+### Subsequent verification and correction
+
+Initial checkpoint full suite: 1042 passed, 40 dependency deprecation warnings, 302.76 s. This run began before the runtime redaction change; do not treat it as the final-tree result. The initial remote ZIP (08d10cba) also passed clean Linux Python 3.12 installation, `pip check`, two native startups, project persistence, explicit runtime precedence, backup checksum/SQLite integrity, and graceful Linux shutdown.
+
+Review of restore/lifespan interactions identified a flaw in the initial health change: after restore replaced app.state.db, the lifespan must dispose the *replacement* engine, not the original. A follow-up patch restores that behavior and adds a regression with mock engines. The resulting focused runtime/health suite passed 12 tests. New candidate needs the final matrix and repeat package verification.
+
+Additional confirmed remaining behavior: legacy `ai_is_available`/`ask_ai` and the configured provider factory do not uniformly honor the existing `AI_ENABLED` flag. A follow-up must enforce a consistent off/opt-in contract in both paths, adapt caller contracts and add synthetic no-network tests before certifying integration safety. Until that gate, do not install real AI keys in an offline-only setup. This checkpoint does not silently redefine the current provider API.
