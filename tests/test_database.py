@@ -605,6 +605,7 @@ class ProxyMaskingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(attempts), 1)
         self.assertIsNone(attempts[0].proxy)
 
+
 class LegacySQLiteSchemaMigrationTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.tmp = tempfile.TemporaryDirectory()
