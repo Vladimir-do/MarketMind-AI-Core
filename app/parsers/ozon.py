@@ -29,6 +29,7 @@ from app.updater import (
 from app.utils.error_research import research_parse_failure
 from app.utils.urls import is_ozon_url
 
+
 def _is_private_literal_url(url: str) -> bool:
     try:
         host = (urlsplit(url).hostname or "").rstrip(".").lower()
@@ -37,9 +38,7 @@ def _is_private_literal_url(url: str) -> bool:
         try:
             address = ipaddress.ip_address(host.split("%", 1)[0])
         except ValueError:
-            if re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", host):
-                return True
-            return False
+            return bool(re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", host))
         return not address.is_global
     except ValueError:
         return True
