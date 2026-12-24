@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from aiogram import Bot, types
 
-from app.parsers.router import fetch_product_auto
+from app.parsers.router import detect_marketplace, fetch_product_auto
 from app.telegram_card_tasks import (
     build_card_task_from_product as _build_card_task_from_product,
 )
@@ -14,6 +14,7 @@ from app.telegram_card_tasks import (
 )
 from app.telegram_marketplace_utils import _search_competitors_with_fallback, build_competitor_search_status
 from app.telegram_url_utils import extract_supported_urls
+from app.worker import _wait_marketplace_window
 
 if TYPE_CHECKING:
     from app.database import Database
@@ -21,6 +22,10 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 MAX_BATCH_CARD_SOURCES = 30
+
+
+async def _quiet_notify(_text: str) -> None:
+    return None
 
 
 def _split_batch_card_sources(text: str) -> list[str]:
@@ -190,6 +195,9 @@ async def generate_ozon_batch_card_files(
                     product = await db.get_product_by_hash(url_to_hash(source_urls[0]))
                     if not product:
                         try:
+                            marketplace = detect_marketplace(source_urls[0])
+                            if marketplace in {"wildberries", "ozon", "yandex_market"}:
+                                await _wait_marketplace_window(marketplace, _quiet_notify)
                             parsed = await fetch_product_auto(source_urls[0])
                         except Exception:
                             logger.warning("Batch card source fetch failed for %s", source_urls[0], exc_info=True)
