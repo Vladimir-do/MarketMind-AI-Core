@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -603,3 +604,190 @@ class ProxyMaskingTests(unittest.IsolatedAsyncioTestCase):
         attempts = await self.db.get_recent_scrape_attempts(marketplace="ozon")
         self.assertEqual(len(attempts), 1)
         self.assertIsNone(attempts[0].proxy)
+
+class LegacySQLiteSchemaMigrationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = Path(self.tmp.name) / "legacy.db"
+        self.jsonl_path = Path(self.tmp.name) / "scrape_attempts.jsonl"
+        self.block_jsonl_path = Path(self.tmp.name) / "blocked_patterns.jsonl"
+        os.environ["SCRAPE_ATTEMPTS_JSONL"] = str(self.jsonl_path)
+        os.environ["BLOCK_PATTERNS_JSONL"] = str(self.block_jsonl_path)
+
+        with sqlite3.connect(self.db_path) as connection:
+            connection.executescript(
+                """
+                CREATE TABLE product_card_drafts (
+                    draft_id TEXT PRIMARY KEY,
+                    product_id INTEGER NOT NULL,
+                    base_version_id TEXT,
+                    status VARCHAR(32) NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    validation_json TEXT,
+                    created_by VARCHAR(128),
+                    created_at DATETIME NOT NULL,
+                    updated_at DATETIME NOT NULL,
+                    revision INTEGER NOT NULL,
+                    comment TEXT
+                );
+                CREATE TABLE product_card_versions (
+                    version_id TEXT PRIMARY KEY,
+                    product_id INTEGER NOT NULL,
+                    version_number INTEGER NOT NULL,
+                    snapshot_json TEXT NOT NULL,
+                    snapshot_schema_version INTEGER NOT NULL,
+                    source VARCHAR(32) NOT NULL,
+                    actor_type VARCHAR(32) NOT NULL,
+                    actor_id VARCHAR(128),
+                    comment TEXT,
+                    created_at DATETIME NOT NULL,
+                    base_version_id TEXT,
+                    trigger_event_id TEXT,
+                    checksum VARCHAR(64) NOT NULL
+                );
+                CREATE TABLE client_project_files (
+                    file_id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    original_filename TEXT NOT NULL,
+                    stored_filename TEXT NOT NULL,
+                    relative_path TEXT NOT NULL,
+                    sha256 VARCHAR(64) NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    file_format VARCHAR(16) NOT NULL,
+                    row_count INTEGER,
+                    import_status VARCHAR(32) NOT NULL,
+                    import_errors_json TEXT,
+                    imported_at DATETIME,
+                    created_at DATETIME NOT NULL
+                );
+                CREATE TABLE project_exports (
+                    export_id TEXT PRIMARY KEY,
+                    project_id TEXT NOT NULL,
+                    export_type VARCHAR(32) NOT NULL,
+                    marketplace_profile VARCHAR(32) NOT NULL,
+                    file_format VARCHAR(16) NOT NULL,
+                    relative_path TEXT NOT NULL,
+                    product_count INTEGER NOT NULL,
+                    status VARCHAR(32) NOT NULL,
+                    warnings_json TEXT,
+                    created_at DATETIME NOT NULL
+                );
+                CREATE TABLE price_history (
+                    id INTEGER PRIMARY KEY,
+                    product_id INTEGER NOT NULL,
+                    price INTEGER,
+                    availability_status VARCHAR(20) NOT NULL,
+                    recorded_at DATETIME
+                );
+                CREATE TABLE approval_records (
+                    id INTEGER PRIMARY KEY,
+                    approval_id VARCHAR(32) NOT NULL UNIQUE,
+                    product_id VARCHAR(128) NOT NULL,
+                    field VARCHAR(64) NOT NULL,
+                    suggestion_type VARCHAR(32) NOT NULL,
+                    before_value TEXT,
+                    after_value TEXT NOT NULL,
+                    reason TEXT NOT NULL,
+                    confidence FLOAT NOT NULL,
+                    source_finding VARCHAR(128),
+                    metadata_json TEXT,
+                    status VARCHAR(16) NOT NULL,
+                    reject_reason TEXT,
+                    snapshot_before TEXT,
+                    snapshot_after TEXT,
+                    created_at DATETIME,
+                    reviewed_at DATETIME,
+                    applied_at DATETIME,
+                    rolled_back_at DATETIME
+                );
+                INSERT INTO product_card_drafts
+                    (draft_id, product_id, status, payload_json, created_at, updated_at, revision)
+                    VALUES ('draft-1', 1, 'draft', '{}', '2026-01-01', '2026-01-01', 1);
+                INSERT INTO product_card_versions
+                    (version_id, product_id, version_number, snapshot_json, snapshot_schema_version,
+                     source, actor_type, created_at, checksum)
+                    VALUES ('version-1', 1, 1, '{}', 1, 'manual', 'user', '2026-01-01', 'hash');
+                INSERT INTO client_project_files
+                    (file_id, project_id, original_filename, stored_filename, relative_path, sha256,
+                     size_bytes, file_format, import_status, created_at)
+                    VALUES ('file-1', 'project-1', 'input.csv', 'input.csv', 'imports/input.csv',
+                            'hash', 10, 'csv', 'imported', '2026-01-01');
+                INSERT INTO project_exports
+                    (export_id, project_id, export_type, marketplace_profile, file_format, relative_path,
+                     product_count, status, created_at)
+                    VALUES ('export-1', 'project-1', 'cards', 'ozon', 'xlsx', 'exports/cards.xlsx',
+                            1, 'ready', '2026-01-01');
+                INSERT INTO price_history
+                    (id, product_id, price, availability_status, recorded_at)
+                    VALUES (1, 1, 100, 'in_stock', '2026-01-01');
+                """
+            )
+
+        import app.database.core as database_core
+
+        self.database_core = database_core
+        self.original_database_url = database_core.DATABASE_URL
+        database_core.DATABASE_URL = f"sqlite+aiosqlite:///{self.db_path.as_posix()}"
+        self.db = database_core.Database()
+        await self.db.init()
+
+    async def asyncTearDown(self):
+        await self.db._engine.dispose()
+        self.database_core.DATABASE_URL = self.original_database_url
+        os.environ.pop("SCRAPE_ATTEMPTS_JSONL", None)
+        os.environ.pop("BLOCK_PATTERNS_JSONL", None)
+        self.tmp.cleanup()
+
+    async def test_init_upgrades_legacy_tables_without_losing_existing_rows(self):
+        async with self.db._engine.connect() as connection:
+            expected_columns = {
+                "product_card_drafts": {"project_id", "project_product_id"},
+                "product_card_versions": {"project_id", "project_product_id"},
+                "client_project_files": {
+                    "schema_version",
+                    "encoding",
+                    "delimiter",
+                    "selected_sheet",
+                    "successful_rows",
+                    "warning_count",
+                    "error_count",
+                    "import_summary_json",
+                },
+                "project_exports": {"schema_version", "checksum", "manifest_json"},
+            }
+            for table, expected in expected_columns.items():
+                result = await connection.exec_driver_sql(f"PRAGMA table_info({table})")
+                actual = {row[1] for row in result.fetchall()}
+                self.assertTrue(expected.issubset(actual), f"{table} is missing {expected - actual}")
+
+            expected_indexes = {
+                "price_history": {"ix_price_history_product_recorded"},
+                "approval_records": {"ix_approval_records_product_created"},
+                "product_card_drafts": {"ix_product_card_drafts_project_product_status"},
+                "product_card_versions": {"ix_product_card_versions_project_product_number"},
+            }
+            for table, expected in expected_indexes.items():
+                result = await connection.exec_driver_sql(f"PRAGMA index_list({table})")
+                actual = {row[1] for row in result.fetchall()}
+                self.assertTrue(expected.issubset(actual), f"{table} is missing indexes {expected - actual}")
+
+            draft = (
+                await connection.exec_driver_sql(
+                    "SELECT draft_id, payload_json FROM product_card_drafts WHERE draft_id = 'draft-1'"
+                )
+            ).one()
+            file_row = (
+                await connection.exec_driver_sql(
+                    "SELECT file_id, schema_version, successful_rows, warning_count, error_count "
+                    "FROM client_project_files WHERE file_id = 'file-1'"
+                )
+            ).one()
+            export = (
+                await connection.exec_driver_sql(
+                    "SELECT export_id, schema_version FROM project_exports WHERE export_id = 'export-1'"
+                )
+            ).one()
+
+        self.assertEqual(tuple(draft), ("draft-1", "{}"))
+        self.assertEqual(tuple(file_row), ("file-1", "local-import-v1", 0, 0, 0))
+        self.assertEqual(tuple(export), ("export-1", "local-export-v1"))
