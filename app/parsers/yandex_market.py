@@ -289,6 +289,7 @@ class YandexMarketParser(BaseParser):
         for attempt in range(MAX_FETCH_ATTEMPTS):
             status = None
             attempt_started = perf_counter()
+            retry_server_error = False
             try:
                 async with (
                     aiohttp.ClientSession(headers=_headers(url)) as session,
@@ -299,7 +300,8 @@ class YandexMarketParser(BaseParser):
                     ) as response,
                 ):
                     status = response.status
-                    if status >= 500 and attempt + 1 < MAX_FETCH_ATTEMPTS:
+                    retry_server_error = status >= 500 and attempt + 1 < MAX_FETCH_ATTEMPTS
+                    if retry_server_error:
                         await self._record_attempt(
                             url=url,
                             source="search_jsonld",
@@ -307,15 +309,7 @@ class YandexMarketParser(BaseParser):
                             http_status=status,
                             latency_ms=int((perf_counter() - attempt_started) * 1000),
                         )
-                        delay = RETRY_BASE_DELAY_SECONDS * (2**attempt)
-                        logger.warning(
-                            "Yandex Market search temporary server error: "
-                            f"status={status}, attempt={attempt + 1}/{MAX_FETCH_ATTEMPTS}; "
-                            f"retrying in {delay:.1f}s"
-                        )
-                        await asyncio.sleep(delay)
-                        continue
-                    if status != 200:
+                    elif status != 200:
                         await self._record_attempt(
                             url=url,
                             source="search_jsonld",
@@ -324,12 +318,22 @@ class YandexMarketParser(BaseParser):
                             latency_ms=int((perf_counter() - attempt_started) * 1000),
                         )
                         return []
-                    data = bytearray()
-                    async for chunk in response.content.iter_chunked(64 * 1024):
-                        data.extend(chunk)
-                        if len(data) > MAX_SEARCH_HTML_BYTES:
-                            raise ValueError("Yandex Market search HTML exceeds size limit")
-                    html = data.decode(response.charset or "utf-8", errors="replace")
+                    else:
+                        data = bytearray()
+                        async for chunk in response.content.iter_chunked(64 * 1024):
+                            data.extend(chunk)
+                            if len(data) > MAX_SEARCH_HTML_BYTES:
+                                raise ValueError("Yandex Market search HTML exceeds size limit")
+                        html = data.decode(response.charset or "utf-8", errors="replace")
+                if retry_server_error:
+                    delay = RETRY_BASE_DELAY_SECONDS * (2**attempt)
+                    logger.warning(
+                        "Yandex Market search temporary server error: "
+                        f"status={status}, attempt={attempt + 1}/{MAX_FETCH_ATTEMPTS}; "
+                        f"retrying in {delay:.1f}s"
+                    )
+                    await asyncio.sleep(delay)
+                    continue
                 results = parse_yandex_market_search_html(html, max_results)
                 await self._record_attempt(
                     url=url,
