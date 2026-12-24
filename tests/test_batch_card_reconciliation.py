@@ -86,6 +86,7 @@ async def test_initial_reply_failure_releases_lock():
         )
     assert not lock.locked()
 
+
 @pytest.mark.asyncio
 async def test_batch_card_url_does_not_add_product_to_monitoring_db(monkeypatch):
     source = "https://www.ozon.ru/product/example-123456789/"
@@ -118,8 +119,13 @@ async def test_batch_card_url_does_not_add_product_to_monitoring_db(monkeypatch)
     async def build(task, **kwargs):
         tasks.append(task)
         return SimpleNamespace(
-            category_hint="БАДы", price=550, images=["image"], weight_g=1,
-            width_mm=1, height_mm=1, depth_mm=1,
+            category_hint="БАДы",
+            price=550,
+            images=["image"],
+            weight_g=1,
+            width_mm=1,
+            height_mm=1,
+            depth_mm=1,
         )
 
     monkeypatch.setattr(card_filler, "build_enhanced_ozon_card_draft", build)
@@ -137,4 +143,3 @@ async def test_batch_card_url_does_not_add_product_to_monitoring_db(monkeypatch)
     assert "Капсулы для иммунитета" in tasks[0]
     assert "550" in tasks[0]
     assert source in tasks[0]
-
