@@ -99,7 +99,7 @@ class GeminiErrorToJobRecordsTests(unittest.IsolatedAsyncioTestCase):
         mock_app.state.ai_queue = None
 
         with (
-            patch.dict(os.environ, {"AI_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key"}),
+            patch.dict(os.environ, {"AI_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key", "AI_ENABLED": "1"}),
             patch("app.ai_recommendation.providers.openai_compatible.aiohttp.ClientSession", session_factory),
             patch(
                 "app.ai_recommendation.job_queue.EffectiveProductCardService",
@@ -156,7 +156,7 @@ class GeminiErrorToJobRecordsTests(unittest.IsolatedAsyncioTestCase):
         mock_app.state.ai_queue = None
 
         with (
-            patch.dict(os.environ, {"AI_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key"}),
+            patch.dict(os.environ, {"AI_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key", "AI_ENABLED": "1"}),
             patch("app.ai_recommendation.providers.openai_compatible.aiohttp.ClientSession", session_factory),
             patch(
                 "app.ai_recommendation.job_queue.EffectiveProductCardService",
@@ -220,7 +220,7 @@ class GeminiErrorToJobRecordsTests(unittest.IsolatedAsyncioTestCase):
         mock_app.state.ai_queue = None
 
         with (
-            patch.dict(os.environ, {"AI_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key"}),
+            patch.dict(os.environ, {"AI_PROVIDER": "gemini", "GEMINI_API_KEY": "test-key", "AI_ENABLED": "1"}),
             patch("app.ai_recommendation.providers.openai_compatible.aiohttp.ClientSession", session_factory),
             patch(
                 "app.ai_recommendation.job_queue.EffectiveProductCardService",
