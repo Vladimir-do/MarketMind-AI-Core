@@ -119,15 +119,15 @@ class Database:
 
         column_migrations = {
             "product_card_drafts": {
-                "project_id": "VARCHAR(64) REFERENCES client_projects(project_id) ON DELETE SET NULL",
+                "project_id": "VARCHAR(64)",
                 "project_product_id": (
-                    "VARCHAR(64) REFERENCES project_products(project_product_id) ON DELETE SET NULL"
+                    "VARCHAR(64)"
                 ),
             },
             "product_card_versions": {
-                "project_id": "VARCHAR(64) REFERENCES client_projects(project_id) ON DELETE SET NULL",
+                "project_id": "VARCHAR(64)",
                 "project_product_id": (
-                    "VARCHAR(64) REFERENCES project_products(project_product_id) ON DELETE SET NULL"
+                    "VARCHAR(64)"
                 ),
             },
             "client_project_files": {
