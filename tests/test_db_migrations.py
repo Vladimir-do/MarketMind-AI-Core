@@ -38,7 +38,6 @@ class DatabaseMigrationTests(unittest.TestCase):
         self.assertEqual(status.current_revision, upgraded.head_revision)
         self.assertTrue(status.is_current)
 
-
     def test_upgrade_bootstraps_existing_unversioned_sqlite_database_and_uses_explicit_url(self):
         from app.db_migrations import upgrade_database
 
