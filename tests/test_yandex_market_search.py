@@ -129,6 +129,7 @@ def test_product_fetch_disallows_redirects_to_untrusted_hosts():
 
     asyncio.run(run())
 
+
 def test_search_retries_transient_server_errors():
     import asyncio
     from unittest.mock import AsyncMock, MagicMock, patch
