@@ -136,9 +136,7 @@ class Database:
             },
             "product_card_versions": {
                 "project_id": "VARCHAR(64)",
-                "project_product_id": (
-                    "VARCHAR(64)"
-                ),
+                "project_product_id": "VARCHAR(64)",
             },
             "client_project_files": {
                 "schema_version": "VARCHAR(32) NOT NULL DEFAULT 'local-import-v1'",
