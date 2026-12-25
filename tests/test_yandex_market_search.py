@@ -165,3 +165,39 @@ def test_search_retries_transient_server_errors():
         assert [call.kwargs["status"] for call in recorder.await_args_list] == ["http_error", "ok"]
 
     asyncio.run(run())
+
+
+def test_product_fetch_rejects_untrusted_url_without_network():
+    import asyncio
+    from unittest.mock import patch
+
+    with patch("app.parsers.yandex_market.aiohttp.ClientSession") as session:
+        for url in (
+            "http://127.0.0.1/test",
+            "https://market.yandex.ru.evil.invalid/card/item/1",
+            "https://user:pass@market.yandex.ru/card/item/1",
+        ):
+            assert asyncio.run(YandexMarketParser().fetch_product(url)) is None
+        session.assert_not_called()
+
+
+def test_product_fetch_rejects_oversized_response():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock, patch
+
+    async def chunks(size):
+        yield b"x" * 17
+
+    response = MagicMock(status=200, charset="utf-8")
+    response.content.iter_chunked.side_effect = chunks
+    response.__aenter__ = AsyncMock(return_value=response)
+    response.__aexit__ = AsyncMock(return_value=False)
+    session = MagicMock()
+    session.__aenter__ = AsyncMock(return_value=session)
+    session.__aexit__ = AsyncMock(return_value=False)
+    session.get.return_value = response
+    with (
+        patch("app.parsers.yandex_market.aiohttp.ClientSession", return_value=session),
+        patch("app.parsers.yandex_market.MAX_SEARCH_HTML_BYTES", 16),
+    ):
+        assert asyncio.run(YandexMarketParser().fetch_product("https://market.yandex.ru/card/item/1")) is None

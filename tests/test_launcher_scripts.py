@@ -66,6 +66,14 @@ fi
         self.assertNotIn("--report", calls)
         self.assertIn("RESULT: FAILED", log)
 
+    def test_schedule_migration_failure_prevents_updates_and_reports(self):
+        result, calls, log = self._run_schedule("db-upgrade")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertLess(calls.index("backup-if-needed"), calls.index("db-upgrade"))
+        self.assertNotIn("--update", calls)
+        self.assertNotIn("--report", calls)
+        self.assertIn("Failed stage: Database migration:9", log)
+
     def test_schedule_failed_stage_propagates_exit_status(self):
         result, calls, log = self._run_schedule("--update")
         self.assertNotEqual(result.returncode, 0)
@@ -113,8 +121,24 @@ fi
             result = subprocess.run(command, env={**env, "TEST_FAILURE": "1"}, capture_output=True, timeout=15)
             self.assertNotEqual(result.returncode, 0)
             self.assertNotIn("app.main", calls.read_text())
+            self.assertNotIn("db-upgrade", calls.read_text())
             calls.unlink()
             result = subprocess.run(command, env={**env, "TEST_FAILURE": "0"}, capture_output=True, timeout=15)
             self.assertEqual(result.returncode, 0)
-            self.assertIn("-m app.runtime_cli init\n-m app.runtime_cli backup-if-needed\n", calls.read_text())
+            self.assertIn(
+                "-m app.runtime_cli init\n-m app.runtime_cli backup-if-needed\n-m app.runtime_cli db-upgrade\n",
+                calls.read_text(),
+            )
             self.assertIn("-m app.main --web --host 127.0.0.1 --port 12345", calls.read_text())
+
+
+class WindowsLauncherOrderingTests(unittest.TestCase):
+    def test_backup_before_migration_and_migration_before_web_start(self):
+        launcher = (SCRIPT.parents[1] / "start_marketmind.bat").read_text(encoding="utf-8")
+        backup = launcher.index("-m app.runtime_cli backup-if-needed")
+        upgrade = launcher.index("-m app.runtime_cli db-upgrade")
+        web = launcher.index("-m app.main --web")
+        self.assertLess(backup, upgrade)
+        self.assertLess(upgrade, web)
+        self.assertIn("exit /b 1", launcher[backup:upgrade])
+        self.assertIn("exit /b 1", launcher[upgrade:web])

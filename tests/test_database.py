@@ -4,6 +4,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 from tests.helpers import reload_app_modules
@@ -617,7 +618,7 @@ class LegacySQLiteSchemaMigrationTests(unittest.IsolatedAsyncioTestCase):
         os.environ["SCRAPE_ATTEMPTS_JSONL"] = str(self.jsonl_path)
         os.environ["BLOCK_PATTERNS_JSONL"] = str(self.block_jsonl_path)
 
-        with sqlite3.connect(self.db_path) as connection:
+        with closing(sqlite3.connect(self.db_path)) as connection, connection:
             connection.executescript(
                 """
                 CREATE TABLE product_card_drafts (

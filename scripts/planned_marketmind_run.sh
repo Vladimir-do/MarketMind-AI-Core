@@ -47,13 +47,14 @@ run_all() {
   echo "Runtime: $RUNTIME_DIR"
   echo
 
-  if run_stage "Backup" "$PYTHON_BIN" -m app.runtime_cli backup-if-needed; then
+  if run_stage "Backup" "$PYTHON_BIN" -m app.runtime_cli backup-if-needed &&
+    run_stage "Database migration" "$PYTHON_BIN" -m app.runtime_cli db-upgrade; then
     run_stage "Update products" "$PYTHON_BIN" -m app.main --update || true
     run_stage "Generate report" "$PYTHON_BIN" -m app.main --report || true
     run_stage "Recent metrics" "$PYTHON_BIN" -m app.main --metrics 20 || true
     run_stage "Recent blocks" "$PYTHON_BIN" -m app.main --blocks 20 || true
   else
-    echo "Backup failed; update skipped."
+    echo "Backup or database migration failed; update skipped."
   fi
 
   echo "MarketMind planned run finished: $(date -Is)"

@@ -42,8 +42,8 @@ from app.utils.proxy import mask_proxy_url
 
 
 class Database:
-    def __init__(self):
-        self._engine = create_async_engine(DATABASE_URL, echo=False, pool_pre_ping=True)
+    def __init__(self, database_url: str | None = None):
+        self._engine = create_async_engine(database_url or DATABASE_URL, echo=False, pool_pre_ping=True)
         self._session_factory = async_sessionmaker(self._engine, class_=AsyncSession, expire_on_commit=False)
 
     async def init(self):
@@ -55,7 +55,7 @@ class Database:
         """
         async with self._engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-            if DATABASE_URL.startswith("sqlite"):
+            if self._engine.url.get_backend_name() == "sqlite":
                 await conn.execute(text("PRAGMA journal_mode=WAL"))
             # Alembic is used for managed/versioned databases. Older local SQLite
             # installations predate Alembic stamping, so apply idempotent additive
@@ -67,7 +67,7 @@ class Database:
         return self._session_factory()
 
     async def _migrate_scrape_attempts(self, conn) -> None:
-        if not DATABASE_URL.startswith("sqlite"):
+        if self._engine.url.get_backend_name() != "sqlite":
             return
 
         rows = await conn.exec_driver_sql("PRAGMA table_info(scrape_attempts)")
@@ -112,7 +112,7 @@ class Database:
         Local databases created by earlier releases used create_all(), which creates
         missing tables but does not add columns to tables that already exist.
         """
-        if not DATABASE_URL.startswith("sqlite"):
+        if self._engine.url.get_backend_name() != "sqlite":
             return
 
         # This pre-Alembic compatibility shim is not represented by an
@@ -169,8 +169,7 @@ class Database:
         # create_all() does not add indexes to tables that already existed when a
         # newer release introduced those indexes.
         index_statements = (
-            "CREATE INDEX IF NOT EXISTS ix_price_history_product_recorded "
-            "ON price_history (product_id, recorded_at)",
+            "CREATE INDEX IF NOT EXISTS ix_price_history_product_recorded ON price_history (product_id, recorded_at)",
             "CREATE INDEX IF NOT EXISTS ix_approval_records_product_created "
             "ON approval_records (product_id, created_at)",
             "CREATE INDEX IF NOT EXISTS ix_product_card_drafts_project_product_status "

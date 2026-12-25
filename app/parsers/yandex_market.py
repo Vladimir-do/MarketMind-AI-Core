@@ -20,6 +20,15 @@ RETRY_BASE_DELAY_SECONDS = 1.0
 MAX_SEARCH_HTML_BYTES = 8 * 1024 * 1024
 
 
+async def _read_html(response: aiohttp.ClientResponse) -> str:
+    data = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        if len(data) + len(chunk) > MAX_SEARCH_HTML_BYTES:
+            raise ValueError("Yandex Market HTML exceeds size limit")
+        data.extend(chunk)
+    return data.decode(response.charset or "utf-8", errors="replace")
+
+
 def parse_yandex_market_html(html: str, url: str) -> ProductData | None:
     soup = BeautifulSoup(html or "", "lxml")
     page_text = soup.get_text(" ", strip=True).lower()
@@ -156,6 +165,8 @@ class YandexMarketParser(BaseParser):
             )
 
     async def fetch_product(self, url: str) -> ProductData | None:
+        if not is_yandex_market_url(url):
+            return None
         started = perf_counter()
         status_code = None
         for attempt in range(MAX_FETCH_ATTEMPTS):
@@ -173,7 +184,7 @@ class YandexMarketParser(BaseParser):
                 ):
                     status_code = response.status
                     retry_server_error = status_code >= 500 and attempt + 1 < MAX_FETCH_ATTEMPTS
-                    html = "" if retry_server_error else await response.text(errors="replace")
+                    html = await _read_html(response) if status_code == 200 else ""
 
                 if retry_server_error:
                     await self._record_attempt(
@@ -319,12 +330,7 @@ class YandexMarketParser(BaseParser):
                         )
                         return []
                     else:
-                        data = bytearray()
-                        async for chunk in response.content.iter_chunked(64 * 1024):
-                            data.extend(chunk)
-                            if len(data) > MAX_SEARCH_HTML_BYTES:
-                                raise ValueError("Yandex Market search HTML exceeds size limit")
-                        html = data.decode(response.charset or "utf-8", errors="replace")
+                        html = await _read_html(response)
                 if retry_server_error:
                     delay = RETRY_BASE_DELAY_SECONDS * (2**attempt)
                     logger.warning(

@@ -47,9 +47,7 @@ def _is_private_literal_url(url: str) -> bool:
 async def _guard_ozon_navigation(route) -> None:
     """Block private literal targets and top-level navigations outside Ozon."""
     request = route.request
-    if _is_private_literal_url(request.url) or (
-        request.is_navigation_request() and not is_ozon_url(request.url)
-    ):
+    if _is_private_literal_url(request.url) or (request.is_navigation_request() and not is_ozon_url(request.url)):
         await route.abort()
         return
     await route.continue_()

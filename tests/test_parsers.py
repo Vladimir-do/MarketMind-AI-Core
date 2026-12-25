@@ -144,6 +144,11 @@ class ParserTests(unittest.TestCase):
         class FakeResponse:
             def __init__(self, status):
                 self.status = status
+                self.content = self
+                self.charset = "utf-8"
+
+            async def iter_chunked(self, size):
+                yield html.encode()
 
             async def __aenter__(self):
                 return self

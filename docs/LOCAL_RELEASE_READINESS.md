@@ -151,3 +151,26 @@ owner's acceptance on a non-production copy before merge or release tag.
 Do not claim these from the earlier CI baseline.
 
 Keep changes on the release branch and PR in draft. Treat these items as pending until evidence is recorded; do not infer completion from historical test totals.
+
+### 2026-12-25 release stabilization checkpoint
+
+The Windows CI failure on c414414 was caused by three test fixture SQLite
+connections that were committed but not explicitly closed. The fixtures now
+use closing plus transaction contexts; runtime bootstrap retains WAL and
+disposes the engine, rather than changing journal mode to work around fixture
+cleanup. The database constructor accepts an explicit URL without mutating
+module-global configuration. Incomplete legacy table/column sets fail
+validation before stamping Alembic head; this is a compatibility check, not a
+claim that arbitrary schemas, constraints or all historical binaries are
+supported. Direct Alembic invocation uses the configured runtime database
+unless the application supplies an explicit migration URL.
+
+Windows native startup and direct scheduled Linux runs both perform backup
+before migration, aborting before Web/update on failure. Yandex product fetches
+reject unsupported URLs without network access, disallow redirects and share
+the bounded HTML reader with search. Ozon browser guards remain defense in
+depth, not a full DNS/network egress sandbox.
+
+Release verification must be attached to the exact new PR #8 commit/CI run.
+Historical credential rotation and owner acceptance against a disposable copy
+of real data remain mandatory before production adoption; no merge or tag.

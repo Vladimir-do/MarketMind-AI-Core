@@ -9,7 +9,7 @@ from pathlib import Path
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 
 from alembic import command
 from app.config import DATABASE_URL, PROJECT_ROOT
@@ -32,7 +32,8 @@ class MigrationStatus:
 def alembic_config(database_url: str = DATABASE_URL) -> Config:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "alembic"))
-    config.set_main_option("sqlalchemy.url", database_url)
+    config.attributes["marketmind_database_url"] = database_url
+    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
     return config
 
 
@@ -78,25 +79,33 @@ def _bootstrap_unversioned_sqlite(url: str, revision: str) -> None:
     if revision != "head":
         raise ValueError("An unversioned local SQLite database can only be bootstrapped to Alembic head")
 
-    import app.database.core as database_core
+    from app.database import Base, Database
 
-    previous_url = database_core.DATABASE_URL
-    database_core.DATABASE_URL = url
+    def validate_columns(connection):
+        inspector = inspect(connection)
+        tables = set(inspector.get_table_names())
+        missing = []
+        for table in Base.metadata.sorted_tables:
+            if table.name not in tables:
+                missing.append(table.name)
+                continue
+            actual = {column["name"] for column in inspector.get_columns(table.name)}
+            missing.extend(f"{table.name}.{column.name}" for column in table.columns if column.name not in actual)
+        if missing:
+            raise ValueError(
+                "Legacy SQLite schema is incomplete; restore backup or migrate manually: " + ", ".join(missing)
+            )
 
     async def initialize():
-        database = database_core.Database()
+        database = Database(database_url=url)
         try:
             await database.init()
-            # Release SQLite WAL handles before returning control to callers (notably Windows).
             async with database._engine.connect() as connection:
-                await connection.exec_driver_sql("PRAGMA journal_mode=DELETE")
+                await connection.run_sync(validate_columns)
         finally:
             await database._engine.dispose()
 
-    try:
-        asyncio.run(initialize())
-    finally:
-        database_core.DATABASE_URL = previous_url
+    asyncio.run(initialize())
 
     command.stamp(alembic_config(url), revision)
 

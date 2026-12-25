@@ -47,15 +47,15 @@ if errorlevel 1 (
   echo Не удалось подготовить каталог данных. Веб-интерфейс не запущен.
   exit /b 1
 )
-"%PYTHON%" %PYTHON_ARGS% -m app.runtime_cli db-upgrade
-if errorlevel 1 (
-  echo Не удалось обновить схему базы данных. Веб-интерфейс не запущен.
-  exit /b 1
-)
 echo MCP сервер: опционально, настройка в .env
 "%PYTHON%" %PYTHON_ARGS% -m app.runtime_cli backup-if-needed
 if errorlevel 1 (
   echo Не удалось создать резервную копию. Веб-интерфейс не запущен.
+  exit /b 1
+)
+"%PYTHON%" %PYTHON_ARGS% -m app.runtime_cli db-upgrade
+if errorlevel 1 (
+  echo Не удалось обновить схему базы данных. Веб-интерфейс не запущен.
   exit /b 1
 )
 echo Откройте: http://127.0.0.1:%MARKETMIND_WEB_PORT%/projects

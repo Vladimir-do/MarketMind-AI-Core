@@ -53,6 +53,7 @@ async def test_non_navigation_resource_is_not_treated_as_redirect():
     route.continue_.assert_awaited_once()
     route.abort.assert_not_awaited()
 
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "url",
