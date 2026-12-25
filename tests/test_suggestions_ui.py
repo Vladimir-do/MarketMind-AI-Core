@@ -53,7 +53,7 @@ class SuggestionsUITests(unittest.IsolatedAsyncioTestCase):
         self.app.state.ai_queue = self.queue
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
-            base_url="http://testserver",
+            base_url="http://localhost",
         )
 
     async def asyncTearDown(self):
@@ -104,9 +104,7 @@ class SuggestionsUITests(unittest.IsolatedAsyncioTestCase):
         empty_queue = DatabaseApprovalQueue(db)
         app = create_app()
         app.state.ai_queue = empty_queue
-        async with AsyncClient(
-            transport=ASGITransport(app=app), base_url="http://testserver"
-        ) as c:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://localhost") as c:
             resp = await c.get("/api/suggestions")
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(resp.json(), [])

@@ -2,12 +2,15 @@
 """
 ozon.py — парсер Озон через Playwright (ninja-режим).
 """
+
 import asyncio
 import contextlib
+import ipaddress
 import json
 import os
 import random
-from urllib.parse import quote, urlparse
+import re
+from urllib.parse import quote, urlparse, urlsplit
 
 import aiohttp
 
@@ -24,6 +27,31 @@ from app.updater import (
     parse_ozon_html,
 )
 from app.utils.error_research import research_parse_failure
+from app.utils.urls import is_ozon_url
+
+
+def _is_private_literal_url(url: str) -> bool:
+    try:
+        host = (urlsplit(url).hostname or "").rstrip(".").lower()
+        if not host or host in {"localhost", "localhost.localdomain"}:
+            return True
+        try:
+            address = ipaddress.ip_address(host.split("%", 1)[0])
+        except ValueError:
+            return bool(re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", host))
+        return not address.is_global
+    except ValueError:
+        return True
+
+
+async def _guard_ozon_navigation(route) -> None:
+    """Block private literal targets and top-level navigations outside Ozon."""
+    request = route.request
+    if _is_private_literal_url(request.url) or (request.is_navigation_request() and not is_ozon_url(request.url)):
+        await route.abort()
+        return
+    await route.continue_()
+
 
 OZON_API_URLS = [
     "https://www.ozon.ru/api/composer-api.bx/page/json/v2?url={encoded}",
@@ -50,15 +78,17 @@ class OzonParser(BaseParser):
 
     @classmethod
     def can_handle(cls, url: str) -> bool:
-        return "ozon.ru" in url
+        return is_ozon_url(url)
 
     async def start(self):
         from playwright.async_api import async_playwright
+
         self._pw = await async_playwright().start()
         launch_args = {
             "headless": True,
             "args": [
-                "--no-sandbox", "--disable-dev-shm-usage",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
                 "--disable-blink-features=AutomationControlled",
                 "--lang=ru-RU",
             ],
@@ -75,6 +105,8 @@ class OzonParser(BaseParser):
 
     async def _fetch_api_data(self, url: str) -> dict | None:
         self._last_api_blocked = False
+        if not is_ozon_url(url):
+            return None
         request_proxy = PROXY if PROXY else None
         if request_proxy and request_proxy.startswith(("socks5://", "socks4://", "socks5h://")):
             request_proxy = None
@@ -95,6 +127,7 @@ class OzonParser(BaseParser):
                         api_url,
                         timeout=aiohttp.ClientTimeout(total=15),
                         proxy=request_proxy,
+                        allow_redirects=False,
                     ) as resp:
                         if resp.status != 200:
                             if resp.status in {403, 429}:
@@ -139,6 +172,7 @@ class OzonParser(BaseParser):
             await ctx.add_init_script(BROWSER_INIT_SCRIPT)
             page = await ctx.new_page()
             try:
+                await page.route("**/*", _guard_ozon_navigation)
                 for attempt in range(RETRY_ATTEMPTS):
                     try:
                         if attempt == 0:
@@ -170,14 +204,16 @@ class OzonParser(BaseParser):
                             continue
                         return html
                     except Exception as e:
-                        logger.warning(f"Ozon попытка {attempt+1}: {e}")
-                        base_delay = 5 * (2 ** attempt)
+                        logger.warning(f"Ozon попытка {attempt + 1}: {e}")
+                        base_delay = 5 * (2**attempt)
                         await asyncio.sleep(random.uniform(base_delay, base_delay * 2))
                 return None
             finally:
                 await ctx.close()
 
     async def fetch_product(self, url: str) -> ProductData | None:
+        if not is_ozon_url(url):
+            return None
         api_data = await self._fetch_api_data(url)
         if api_data:
             return ProductData(
@@ -188,6 +224,9 @@ class OzonParser(BaseParser):
                 availability=api_data["availability"],
                 url=url,
                 image_url=api_data.get("image_url"),
+                rating=api_data.get("rating"),
+                reviews_count=api_data.get("reviews_count"),
+                reviews=api_data.get("reviews") or [],
                 marketplace="ozon",
             )
 
@@ -250,11 +289,17 @@ class OzonParser(BaseParser):
 
     async def search(self, query: str, max_results: int = 5) -> list[ProductData]:
         from app.searcher import search_ozon
+
         raw = await search_ozon(query, max_results)
         return [
             ProductData(
-                name=r["name"], price=r["price"], old_price=None, discount_pct=None,
-                availability="in_stock", url=r["url"], image_url=r.get("image_url"),
+                name=r["name"],
+                price=r["price"],
+                old_price=None,
+                discount_pct=None,
+                availability="unknown",
+                url=r["url"],
+                image_url=r.get("image_url"),
                 marketplace="ozon",
             )
             for r in raw

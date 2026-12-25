@@ -66,16 +66,14 @@ class ContentPipelineRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.app = create_app()
         self.app.state.db = self.db
         self.app.state.ai_queue = self.queue
-        self.client = AsyncClient(transport=ASGITransport(app=self.app), base_url="http://testserver")
+        self.client = AsyncClient(transport=ASGITransport(app=self.app), base_url="http://localhost")
 
     async def asyncTearDown(self):
         await self.client.aclose()
         await self.db._engine.dispose()
 
     async def test_run_returns_404_for_unknown_product(self):
-        resp = await self.client.post(
-            f"/api/projects/{self.project.project_id}/products/999999/content-pipeline/run"
-        )
+        resp = await self.client.post(f"/api/projects/{self.project.project_id}/products/999999/content-pipeline/run")
         self.assertEqual(resp.status_code, 404)
 
     async def test_artifact_routes_404_before_pipeline_runs(self):

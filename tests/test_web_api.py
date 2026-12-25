@@ -35,7 +35,7 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
         self.app.state.db = self.db
         self.client = AsyncClient(
             transport=ASGITransport(app=self.app),
-            base_url="http://testserver",
+            base_url="http://localhost",
         )
 
     async def asyncTearDown(self):
@@ -47,8 +47,32 @@ class WebApiTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_app_creation(self):
         from app.web.app import create_app
+
         app = create_app()
         self.assertIsNotNone(app)
+
+    async def test_web_assets_are_local_and_match_metadata(self):
+        import hashlib
+
+        page = await self.client.get("/projects")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("/static/vendor/tailwind.min.css", page.text)
+        self.assertIn("/static/vendor/htmx.min.js", page.text)
+        self.assertNotIn("https://cdn.tailwindcss.com", page.text)
+        metadata = await self.client.get("/static/vendor/local-assets.meta.json")
+        self.assertEqual(metadata.status_code, 200)
+        entries = metadata.json()
+        self.assertEqual({entry["filename"] for entry in entries}, {"tailwind.min.css", "chart.umd.min.js"})
+        for entry in entries:
+            asset = await self.client.get(f"/static/vendor/{entry['filename']}")
+            self.assertEqual(asset.status_code, 200)
+            self.assertEqual(hashlib.sha256(asset.content).hexdigest(), entry["sha256"])
+            expected_type = "text/css" if entry["filename"].endswith(".css") else "application/javascript"
+            self.assertIn(expected_type, asset.headers["content-type"])
+        css = (await self.client.get("/static/vendor/tailwind.min.css")).text
+        self.assertIn(".bg-gray-900", css)
+        self.assertIn(".bg-yellow-100", css)
+        self.assertIn(".bg-green-100", css)
 
     async def test_dashboard_endpoint(self):
         resp = await self.client.get("/api/dashboard")

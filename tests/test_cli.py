@@ -31,6 +31,36 @@ class CliTests(unittest.TestCase):
         async_start.assert_awaited_once()
         self.assertIn("Telegram bot was not started", buf.getvalue())
 
+    def test_web_mode_binds_loopback_by_default(self):
+        fake_app = MagicMock()
+        with (
+            patch.object(sys, "argv", ["main.py", "--web"]),
+            patch("app.web.app.create_app", return_value=fake_app),
+            patch("uvicorn.run") as run,
+        ):
+            main()
+        run.assert_called_once_with(fake_app, host="127.0.0.1", port=8000)
+
+    def test_web_mode_explicit_host_and_port_are_preserved(self):
+        fake_app = MagicMock()
+        with (
+            patch.object(sys, "argv", ["main.py", "--web", "--host", "::1", "--port", "18080"]),
+            patch("app.web.app.create_app", return_value=fake_app),
+            patch("uvicorn.run") as run,
+        ):
+            main()
+        run.assert_called_once_with(fake_app, host="::1", port=18080)
+
+    def test_web_mode_rejects_nonloopback(self):
+        with (
+            patch.object(sys, "argv", ["main.py", "--web", "--host", "0.0.0.0"]),
+            patch("uvicorn.run") as run,
+            self.assertRaises(SystemExit) as exc,
+        ):
+            main()
+        self.assertEqual(exc.exception.code, 2)
+        run.assert_not_called()
+
     def test_report_mode_passes_embed_images_flag(self):
         fake_db = MagicMock()
         fake_db.init = AsyncMock()

@@ -5,21 +5,20 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
 PYTHON_BIN="${MARKETMIND_PYTHON_BIN:-$ROOT_DIR/.venv/bin/python}"
-if [[ ! -x "$PYTHON_BIN" ]]; then
+if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
   PYTHON_BIN="python3"
 fi
 
-export MARKETMIND_HOME="${MARKETMIND_HOME:-$ROOT_DIR/runtime}"
-export MARKETMIND_DATA_DIR="${MARKETMIND_DATA_DIR:-$MARKETMIND_HOME}"
-export MARKETMIND_WORKSPACE_DIR="${MARKETMIND_WORKSPACE_DIR:-$MARKETMIND_HOME/projects}"
-export DATABASE_URL="${DATABASE_URL:-sqlite+aiosqlite:///$MARKETMIND_HOME/database/marketmind.db}"
-export LOG_FILE="${LOG_FILE:-$MARKETMIND_HOME/logs/marketmind.log}"
-export SCRAPE_ATTEMPTS_JSONL="${SCRAPE_ATTEMPTS_JSONL:-$MARKETMIND_HOME/logs/scrape_attempts.jsonl}"
-export BLOCK_PATTERNS_JSONL="${BLOCK_PATTERNS_JSONL:-$MARKETMIND_HOME/logs/blocked_patterns.jsonl}"
+# Resolve the same runtime location as the application, including .env.
+export MARKETMIND_MODE=work
 export OZON_SKIP_BROWSER_AFTER_API_BLOCK="${OZON_SKIP_BROWSER_AFTER_API_BLOCK:-1}"
+if ! RUNTIME_DIR="$("$PYTHON_BIN" -c 'from app.config import RUNTIME_DATA_DIR; print(RUNTIME_DATA_DIR)')"; then
+  echo "Could not resolve runtime directory." >&2
+  exit 1
+fi
 
-LOG_DIR="${MARKETMIND_SCHEDULE_LOG_DIR:-$MARKETMIND_HOME/logs/scheduled}"
-mkdir -p "$MARKETMIND_HOME"/{database,projects,uploads,exports,reports,backups,logs} "$LOG_DIR"
+LOG_DIR="${MARKETMIND_SCHEDULE_LOG_DIR:-$RUNTIME_DIR/logs/scheduled}"
+mkdir -p "$LOG_DIR" || exit 1
 
 STAMP="$(date +%Y%m%d_%H%M%S)"
 RUN_LOG="$LOG_DIR/planned_run_$STAMP.log"
@@ -35,34 +34,41 @@ run_stage() {
     local code=$?
     echo "STATUS: FAILED (exit=$code)"
     FAILED_STAGES+=("$title:$code")
+    echo
+    return "$code"
   fi
   echo
 }
 
-{
+run_all() {
   echo "MarketMind planned run started: $(date -Is)"
   echo "Root: $ROOT_DIR"
   echo "Python: $PYTHON_BIN"
-  echo "Runtime: $MARKETMIND_HOME"
-  echo "Database: $DATABASE_URL"
+  echo "Runtime: $RUNTIME_DIR"
   echo
 
-  run_stage "Backup" "$PYTHON_BIN" -m app.runtime_cli backup-if-needed
-  run_stage "Update products" "$PYTHON_BIN" -m app.main --update
-  run_stage "Generate report" "$PYTHON_BIN" -m app.main --report
-  run_stage "Recent metrics" "$PYTHON_BIN" -m app.main --metrics 20
-  run_stage "Recent blocks" "$PYTHON_BIN" -m app.main --blocks 20
+  if run_stage "Backup" "$PYTHON_BIN" -m app.runtime_cli backup-if-needed &&
+    run_stage "Database migration" "$PYTHON_BIN" -m app.runtime_cli db-upgrade; then
+    run_stage "Update products" "$PYTHON_BIN" -m app.main --update || true
+    run_stage "Generate report" "$PYTHON_BIN" -m app.main --report || true
+    run_stage "Recent metrics" "$PYTHON_BIN" -m app.main --metrics 20 || true
+    run_stage "Recent blocks" "$PYTHON_BIN" -m app.main --blocks 20 || true
+  else
+    echo "Backup or database migration failed; update skipped."
+  fi
 
   echo "MarketMind planned run finished: $(date -Is)"
   if ((${#FAILED_STAGES[@]})); then
     echo "RESULT: FAILED"
     printf 'Failed stage: %s\n' "${FAILED_STAGES[@]}"
-  else
-    echo "RESULT: OK"
+    return 1
   fi
-} 2>&1 | tee "$RUN_LOG"
+  echo "RESULT: OK"
+}
 
-if ((${#FAILED_STAGES[@]})); then
+# The producer runs in a subshell. Check the pipeline status, not its array
+# in the parent shell; pipefail also makes log write failures visible.
+if ! run_all 2>&1 | tee "$RUN_LOG"; then
   echo "Run completed with errors. Log: $RUN_LOG"
   exit 1
 fi

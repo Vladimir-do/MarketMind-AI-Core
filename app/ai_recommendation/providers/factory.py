@@ -5,13 +5,14 @@ from __future__ import annotations
 import enum
 import logging
 import os
-from typing import TYPE_CHECKING
 
+from app.ai_recommendation.provider import AIResponse
+from app.ai_recommendation.providers.anthropic_provider import DEFAULT_ANTHROPIC_MODEL, AnthropicProvider
+from app.ai_recommendation.providers.base import BaseAIProvider
+from app.ai_recommendation.providers.models import DEFAULT_GEMINI_MODEL, DEFAULT_GROK_MODEL, DEFAULT_GROQ_MODEL
 from app.ai_recommendation.providers.ollama_provider import OllamaProvider
 from app.ai_recommendation.providers.openai_compatible import OpenAICompatibleProvider
-
-if TYPE_CHECKING:
-    from app.ai_recommendation.providers.base import BaseAIProvider
+from app.config import ai_requests_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -32,10 +33,10 @@ _PROVIDER_MODELS: dict[ProviderType, str] = {
     ProviderType.deepseek: "deepseek-chat",
     ProviderType.mimo: "mimo-auto",
     ProviderType.ollama: "llama3",
-    ProviderType.claude: "claude-3-haiku-20240307",
-    ProviderType.grok: "grok-1",
-    ProviderType.gemini: "gemini-2.5-flash",
-    ProviderType.groq: "openai/gpt-oss-120b",
+    ProviderType.claude: DEFAULT_ANTHROPIC_MODEL,
+    ProviderType.grok: DEFAULT_GROK_MODEL,
+    ProviderType.gemini: DEFAULT_GEMINI_MODEL,
+    ProviderType.groq: DEFAULT_GROQ_MODEL,
 }
 
 _PROVIDER_KEYS: dict[ProviderType, str] = {
@@ -52,13 +53,20 @@ _PROVIDER_BASE_URLS: dict[ProviderType, str] = {
     ProviderType.grok: "https://api.x.ai/v1",
     ProviderType.gemini: "https://generativelanguage.googleapis.com/v1beta/openai",
     ProviderType.groq: "https://api.groq.com/openai/v1",
-    # Anthropic's OpenAI-compatible endpoint (POST {base_url}/chat/completions).
-    ProviderType.claude: "https://api.anthropic.com/v1",
 }
 
 
 def create_provider(provider_type: ProviderType, **kwargs) -> BaseAIProvider:
     """Create a provider by type.  Keyword args override defaults."""
+    if provider_type is ProviderType.claude:
+        api_key = kwargs.get("api_key", "") or os.getenv("ANTHROPIC_API_KEY", "")
+        return AnthropicProvider(
+            api_key=api_key,
+            model=kwargs.get("model", _PROVIDER_MODELS[ProviderType.claude]),
+            base_url=kwargs.get("base_url", "https://api.anthropic.com"),
+            timeout=kwargs.get("timeout", 60.0),
+        )
+
     if provider_type is ProviderType.ollama:
         return OllamaProvider(
             model=kwargs.get("model", _PROVIDER_MODELS[ProviderType.ollama]),
@@ -66,7 +74,7 @@ def create_provider(provider_type: ProviderType, **kwargs) -> BaseAIProvider:
             timeout=kwargs.get("timeout", 120.0),
         )
 
-    # OpenAI-compatible: openai, deepseek, mimo, claude, grok, gemini
+    # OpenAI-compatible: openai, deepseek, mimo, grok, gemini, groq
     api_key = kwargs.get("api_key", "")
     if not api_key:
         env_key = _PROVIDER_KEYS.get(provider_type, "")
@@ -81,8 +89,24 @@ def create_provider(provider_type: ProviderType, **kwargs) -> BaseAIProvider:
     )
 
 
+class _DisabledProvider(BaseAIProvider):
+    """No network requests, including callers that skip is_available()."""
+
+    def name(self) -> str:
+        return "disabled"
+
+    async def complete(
+        self, prompt: str, system: str = "", max_tokens: int = 2048, temperature: float = 0.3
+    ) -> AIResponse:
+        return AIResponse(
+            text="", model="", error_type="AI_DISABLED", error_message="Set AI_ENABLED=1 to enable configured AI"
+        )
+
+
 def create_configured_provider() -> BaseAIProvider:
-    """Create the provider specified by AI_PROVIDER env var."""
+    """Create the configured provider only when AI is explicitly enabled."""
+    if not ai_requests_enabled():
+        return _DisabledProvider()
     # Default must match app.config.AI_PROVIDER's default ("grok") -- this
     # reads os.environ directly (rather than importing app.config.AI_PROVIDER)
     # so it stays responsive to env vars set after app.config was imported.
@@ -104,7 +128,7 @@ def create_configured_provider() -> BaseAIProvider:
         "groq": "GROQ_MODEL",
     }
     model_env = model_env_map.get(ptype.value, "")
-    model = os.getenv(model_env, "") if model_env else ""
+    model = os.getenv(model_env, "").strip() if model_env else ""
 
     kwargs: dict[str, object] = {}
     if model:

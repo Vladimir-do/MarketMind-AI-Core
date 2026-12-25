@@ -289,7 +289,9 @@ def detect_next_page_url(html_text: str, current_url: str) -> str | None:
     return None
 
 
-def extract_product_records(html_text: str, base_url: str, fields: list[str] | tuple[str, ...] | None = None) -> list[dict[str, str]]:
+def extract_product_records(
+    html_text: str, base_url: str, fields: list[str] | tuple[str, ...] | None = None
+) -> list[dict[str, str]]:
     selected_fields = normalize_fields(list(fields or DEFAULT_FIELDS))
     soup = BeautifulSoup(html_text or "", "lxml")
     cards = _find_product_cards(soup)
@@ -415,10 +417,10 @@ async def enrich_records_from_detail_pages(
                 logger.warning("Generic scraper detail fetch failed: url=%s error=%s", product_url, exc)
                 return
             details = extract_product_detail_fields(html_text)
-            for field in detail_fields:
-                value = details.get(field, "")
+            for field_name in detail_fields:
+                value = details.get(field_name, "")
                 if value:
-                    record[field] = value
+                    record[field_name] = value
 
     try:
         await asyncio.gather(*(enrich_one(index, record) for index, record in enumerate(records)))

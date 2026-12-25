@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect
 
 from alembic import command
 from app.config import DATABASE_URL, PROJECT_ROOT
@@ -31,7 +32,8 @@ class MigrationStatus:
 def alembic_config(database_url: str = DATABASE_URL) -> Config:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "alembic"))
-    config.set_main_option("sqlalchemy.url", database_url)
+    config.attributes["marketmind_database_url"] = database_url
+    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
     return config
 
 
@@ -73,10 +75,50 @@ def migration_status(database_url: str = DATABASE_URL) -> MigrationStatus:
     )
 
 
+def _bootstrap_unversioned_sqlite(url: str, revision: str) -> None:
+    if revision != "head":
+        raise ValueError("An unversioned local SQLite database can only be bootstrapped to Alembic head")
+
+    from app.database import Base, Database
+
+    def validate_columns(connection):
+        inspector = inspect(connection)
+        tables = set(inspector.get_table_names())
+        missing = []
+        for table in Base.metadata.sorted_tables:
+            if table.name not in tables:
+                missing.append(table.name)
+                continue
+            actual = {column["name"] for column in inspector.get_columns(table.name)}
+            missing.extend(f"{table.name}.{column.name}" for column in table.columns if column.name not in actual)
+        if missing:
+            raise ValueError(
+                "Legacy SQLite schema is incomplete; restore backup or migrate manually: " + ", ".join(missing)
+            )
+
+    async def initialize():
+        database = Database(database_url=url)
+        try:
+            await database.init()
+            async with database._engine.connect() as connection:
+                await connection.run_sync(validate_columns)
+        finally:
+            await database._engine.dispose()
+
+    asyncio.run(initialize())
+
+    command.stamp(alembic_config(url), revision)
+
+
 def upgrade_database(database_url: str = DATABASE_URL, revision: str = "head") -> MigrationStatus:
     url = database_url
     if url.startswith("sqlite+aiosqlite:///"):
         path = Path(url.removeprefix("sqlite+aiosqlite:///"))
         path.parent.mkdir(parents=True, exist_ok=True)
-    command.upgrade(alembic_config(url), revision)
+        if current_revision(url) == "not initialized":
+            _bootstrap_unversioned_sqlite(url, revision)
+        else:
+            command.upgrade(alembic_config(url), revision)
+    else:
+        command.upgrade(alembic_config(url), revision)
     return migration_status(url)

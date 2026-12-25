@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -20,6 +20,9 @@ from app.universal_parsing_core.schemas.page_structure import PageStructure
 from app.universal_parsing_core.schemas.parse_context import ParseContext
 from app.universal_parsing_core.schemas.parse_result import ParseResult
 from app.universal_parsing_core.schemas.task_type import TaskType
+from app.utils.jsonld import first_offer, iter_jsonld_products
+from app.utils.prices import parse_price
+from app.utils.public_http import fetch_public_html
 
 
 class UniversalHtmlParser(BaseParser):
@@ -37,10 +40,12 @@ class UniversalHtmlParser(BaseParser):
 
         try:
             source_html = context.html
+            effective_url = context.url
             if source_html is None:
-                source_html = self._fetch_html(context)
+                source_html, effective_url = self._fetch_html(context)
 
             soup = BeautifulSoup(source_html, "html.parser")
+            structured = _extract_structured_entities(soup, effective_url)
             for tag in soup(["script", "style", "noscript"]):
                 tag.decompose()
 
@@ -52,9 +57,11 @@ class UniversalHtmlParser(BaseParser):
             prices = extract_price_candidates(body)
             page_structure, structure_signals = detect_page_structure_signals(source_html)
             blocks = extract_entity_blocks(body, prices)
-            entities: list[NormalizedEntity] = []
+            entities: list[NormalizedEntity] = list(structured)
+            if structured and page_structure in {PageStructure.EMPTY, PageStructure.UNKNOWN, PageStructure.UNKNOWN_JS}:
+                page_structure = PageStructure.SINGLE if len(structured) == 1 else PageStructure.CATALOG
 
-            entities.extend(_extract_card_entities(soup, context.url))
+            entities.extend(_extract_card_entities(soup, effective_url))
             for block in blocks:
                 matched_title = match_title_near_price(block)
                 title = matched_title or h1_text or page_title or block.text[:80]
@@ -66,7 +73,7 @@ class UniversalHtmlParser(BaseParser):
                         title=title,
                         price=block.price.value,
                         description=block.text,
-                        url=context.url,
+                        url=effective_url,
                         source="html",
                         attributes={
                             "currency": block.price.currency,
@@ -95,7 +102,8 @@ class UniversalHtmlParser(BaseParser):
                 structure_signals=structure_signals,
             )
             return ParseResult(
-                success=bool(entities) or page_structure not in {PageStructure.EMPTY, PageStructure.UNKNOWN, PageStructure.UNKNOWN_JS},
+                success=bool(entities)
+                or page_structure not in {PageStructure.EMPTY, PageStructure.UNKNOWN, PageStructure.UNKNOWN_JS},
                 task_type=self._task_type_for_structure(page_structure),
                 page_structure=page_structure,
                 entities=entities,
@@ -136,18 +144,8 @@ class UniversalHtmlParser(BaseParser):
                 next_strategy="retry",
             )
 
-    def _fetch_html(self, context: ParseContext) -> str:
-        import httpx
-
-        response = httpx.get(
-            context.url,
-            headers=context.headers or None,
-            cookies=context.cookies or None,
-            timeout=20,
-            follow_redirects=True,
-        )
-        response.raise_for_status()
-        return response.text
+    def _fetch_html(self, context: ParseContext) -> tuple[str, str]:
+        return fetch_public_html(context.url, headers=context.headers, cookies=context.cookies)
 
     def _task_type_for_structure(self, page_structure: PageStructure) -> TaskType:
         if page_structure is PageStructure.CATALOG:
@@ -222,6 +220,47 @@ def _extract_card_entities(soup: BeautifulSoup, base_url: str) -> list[Normalize
                     "snippet": card_text,
                     "title_is_price_only": False,
                     "url_source": "detail_link" if href else "page",
+                },
+            )
+        )
+    return entities
+
+
+def _extract_structured_entities(soup: BeautifulSoup, base_url: str) -> list[NormalizedEntity]:
+    entities = []
+    for product in iter_jsonld_products(soup):
+        title = product.get("name")
+        offer = first_offer(product)
+        price = offer.get("price")
+        if price is None:
+            price = offer.get("lowPrice")
+        amount = parse_price(price)
+        if not isinstance(title, str) or not title.strip() or amount is None:
+            continue
+        raw_url = product.get("url") or offer.get("url")
+        detail_url = base_url
+        if isinstance(raw_url, str):
+            try:
+                candidate = urljoin(base_url, raw_url)
+                parsed = urlsplit(candidate)
+                if parsed.scheme in {"http", "https"} and parsed.hostname and parsed.username is None:
+                    detail_url = candidate
+            except ValueError:
+                pass
+        description = product.get("description")
+        currency = offer.get("priceCurrency")
+        entities.append(
+            NormalizedEntity(
+                entity_type="product",
+                title=title,
+                price=float(amount),
+                description=description if isinstance(description, str) else "",
+                url=detail_url,
+                source="jsonld",
+                attributes={
+                    "currency": currency.upper() if isinstance(currency, str) else "",
+                    "raw_price": str(price),
+                    "url_source": "detail_link" if detail_url != base_url else "page",
                 },
             )
         )

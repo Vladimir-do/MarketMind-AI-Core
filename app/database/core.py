@@ -40,12 +40,11 @@ from app.utils.proxy import mask_proxy_url
 
 # ── Database класс ────────────────────────────────────────────────────────────
 
+
 class Database:
-    def __init__(self):
-        self._engine = create_async_engine(DATABASE_URL, echo=False, pool_pre_ping=True)
-        self._session_factory = async_sessionmaker(
-            self._engine, class_=AsyncSession, expire_on_commit=False
-        )
+    def __init__(self, database_url: str | None = None):
+        self._engine = create_async_engine(database_url or DATABASE_URL, echo=False, pool_pre_ping=True)
+        self._session_factory = async_sessionmaker(self._engine, class_=AsyncSession, expire_on_commit=False)
 
     async def init(self):
         """Инициализирует базу данных.
@@ -56,17 +55,19 @@ class Database:
         """
         async with self._engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
-            if DATABASE_URL.startswith("sqlite"):
+            if self._engine.url.get_backend_name() == "sqlite":
                 await conn.execute(text("PRAGMA journal_mode=WAL"))
-            # NOTE: _migrate_scrape_attempts() будет заменена Alembic в будущем
-            await self._migrate_scrape_attempts(conn)
+            # Alembic is used for managed/versioned databases. Older local SQLite
+            # installations predate Alembic stamping, so apply idempotent additive
+            # compatibility migrations before the application queries new columns.
+            await self._migrate_legacy_sqlite_schema(conn)
         logger.info("База данных инициализирована")
 
     def session(self) -> AsyncSession:
         return self._session_factory()
 
     async def _migrate_scrape_attempts(self, conn) -> None:
-        if not DATABASE_URL.startswith("sqlite"):
+        if self._engine.url.get_backend_name() != "sqlite":
             return
 
         rows = await conn.exec_driver_sql("PRAGMA table_info(scrape_attempts)")
@@ -96,22 +97,92 @@ class Database:
                 await conn.exec_driver_sql(sql)
 
         if "fetch_status" in columns:
-            await conn.exec_driver_sql(
-                "UPDATE scrape_attempts SET status = COALESCE(status, fetch_status)"
-            )
+            await conn.exec_driver_sql("UPDATE scrape_attempts SET status = COALESCE(status, fetch_status)")
         if "created_at" in columns:
-            await conn.exec_driver_sql(
-                "UPDATE scrape_attempts SET recorded_at = COALESCE(recorded_at, created_at)"
-            )
-        await conn.exec_driver_sql(
-            "UPDATE scrape_attempts SET source = COALESCE(source, 'legacy')"
-        )
+            await conn.exec_driver_sql("UPDATE scrape_attempts SET recorded_at = COALESCE(recorded_at, created_at)")
+        await conn.exec_driver_sql("UPDATE scrape_attempts SET source = COALESCE(source, 'legacy')")
         await conn.exec_driver_sql(
             "UPDATE scrape_attempts SET success = COALESCE(success, CASE WHEN status = 'ok' THEN 1 ELSE 0 END)"
         )
 
+    async def _migrate_legacy_sqlite_schema(self, conn) -> None:
+        """Upgrade additive schema changes for unversioned local SQLite databases.
+
+        Alembic remains the migration path for databases with a managed revision.
+        Local databases created by earlier releases used create_all(), which creates
+        missing tables but does not add columns to tables that already exist.
+        """
+        if self._engine.url.get_backend_name() != "sqlite":
+            return
+
+        # This pre-Alembic compatibility shim is not represented by an
+        # Alembic revision, so keep it idempotently applied for every local DB.
+        await self._migrate_scrape_attempts(conn)
+
+        # A database with an Alembic revision is otherwise managed by Alembic.
+        # Do not pre-apply its pending project/import columns here, or the next
+        # Alembic upgrade would try to add them a second time. Unversioned local
+        # databases use the remaining compatibility path and are stamped by
+        # runtime_cli db-upgrade.
+        version_table = await conn.exec_driver_sql(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'alembic_version'"
+        )
+        if version_table.first():
+            revision = await conn.exec_driver_sql("SELECT version_num FROM alembic_version LIMIT 1")
+            if revision.scalar_one_or_none():
+                return
+
+        column_migrations = {
+            "product_card_drafts": {
+                "project_id": "VARCHAR(64)",
+                "project_product_id": "VARCHAR(64)",
+            },
+            "product_card_versions": {
+                "project_id": "VARCHAR(64)",
+                "project_product_id": "VARCHAR(64)",
+            },
+            "client_project_files": {
+                "schema_version": "VARCHAR(32) NOT NULL DEFAULT 'local-import-v1'",
+                "encoding": "VARCHAR(64)",
+                "delimiter": "VARCHAR(8)",
+                "selected_sheet": "TEXT",
+                "successful_rows": "INTEGER NOT NULL DEFAULT 0",
+                "warning_count": "INTEGER NOT NULL DEFAULT 0",
+                "error_count": "INTEGER NOT NULL DEFAULT 0",
+                "import_summary_json": "TEXT",
+            },
+            "project_exports": {
+                "schema_version": "VARCHAR(32) NOT NULL DEFAULT 'local-export-v1'",
+                "checksum": "VARCHAR(64)",
+                "manifest_json": "TEXT",
+            },
+        }
+        for table, migrations in column_migrations.items():
+            result = await conn.exec_driver_sql(f"PRAGMA table_info({table})")
+            columns = {row[1] for row in result.fetchall()}
+            if not columns:
+                continue
+            for column, definition in migrations.items():
+                if column not in columns:
+                    await conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+        # create_all() does not add indexes to tables that already existed when a
+        # newer release introduced those indexes.
+        index_statements = (
+            "CREATE INDEX IF NOT EXISTS ix_price_history_product_recorded ON price_history (product_id, recorded_at)",
+            "CREATE INDEX IF NOT EXISTS ix_approval_records_product_created "
+            "ON approval_records (product_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS ix_product_card_drafts_project_product_status "
+            "ON product_card_drafts (project_id, project_product_id, status)",
+            "CREATE INDEX IF NOT EXISTS ix_product_card_versions_project_product_number "
+            "ON product_card_versions (project_id, project_product_id, version_number)",
+        )
+        for statement in index_statements:
+            await conn.exec_driver_sql(statement)
+
     async def get_all_products(self) -> list[Product]:
         from sqlalchemy import select
+
         async with self.session() as s:
             result = await s.execute(select(Product))
             return result.scalars().all()
@@ -120,11 +191,7 @@ class Database:
         from sqlalchemy import desc, select
 
         async with self.session() as s:
-            result = await s.execute(
-                select(Product)
-                .order_by(desc(Product.last_check), desc(Product.id))
-                .limit(1)
-            )
+            result = await s.execute(select(Product).order_by(desc(Product.last_check), desc(Product.id)).limit(1))
             return result.scalar_one_or_none()
 
     async def create_job(self, job_type: str, payload: dict | None = None, *, job_id: str | None = None) -> JobRecord:
@@ -236,12 +303,14 @@ class Database:
 
     async def get_product_by_hash(self, url_hash: str) -> Product | None:
         from sqlalchemy import select
+
         async with self.session() as s:
             result = await s.execute(select(Product).where(Product.url_hash == url_hash))
             return result.scalar_one_or_none()
 
     async def get_last_price(self, product_id: int) -> PriceHistory | None:
         from sqlalchemy import desc, select
+
         async with self.session() as s:
             result = await s.execute(
                 select(PriceHistory)
@@ -296,50 +365,54 @@ class Database:
             error_text=errors_text or error_text,
         )
         async with self.session() as s:
-            s.add(ScrapeAttempt(
-                job_id=0,
-                product_id=product_id,
-                url=url,
-                site=site,
-                marketplace=marketplace,
-                task_type=task_type,
-                parser_used=parser_used,
-                fetch_status=status,
-                source=source,
-                status=status,
-                success=success,
-                http_status=http_status,
-                latency_ms=latency_ms,
-                proxy=proxy,
-                browser_profile=browser_profile,
-                strategy=strategy,
-                warnings=warnings_text,
-                confidence=confidence,
-                next_best_strategy=next_best_strategy,
-                error_class=error_class,
-                error_text=error_text,
-                errors=errors_text,
-                created_at=now,
-                recorded_at=now,
-            ))
-            if trigger:
-                s.add(BlockedPattern(
-                    recorded_at=now,
+            s.add(
+                ScrapeAttempt(
+                    job_id=0,
+                    product_id=product_id,
                     url=url,
-                    url_hash=url_to_hash(url) if url else None,
+                    site=site,
                     marketplace=marketplace,
+                    task_type=task_type,
+                    parser_used=parser_used,
+                    fetch_status=status,
                     source=source,
                     status=status,
-                    trigger=trigger,
+                    success=success,
+                    http_status=http_status,
+                    latency_ms=latency_ms,
                     proxy=proxy,
                     browser_profile=browser_profile,
                     strategy=strategy,
-                    cooldown_sec=max(0, int(cooldown_sec or 0)),
-                    http_status=http_status,
-                    latency_ms=max(0, int(latency_ms or 0)),
+                    warnings=warnings_text,
+                    confidence=confidence,
+                    next_best_strategy=next_best_strategy,
                     error_class=error_class,
-                    error_text=(error_text[:1000] if error_text else None),
-                ))
+                    error_text=error_text,
+                    errors=errors_text,
+                    created_at=now,
+                    recorded_at=now,
+                )
+            )
+            if trigger:
+                s.add(
+                    BlockedPattern(
+                        recorded_at=now,
+                        url=url,
+                        url_hash=url_to_hash(url) if url else None,
+                        marketplace=marketplace,
+                        source=source,
+                        status=status,
+                        trigger=trigger,
+                        proxy=proxy,
+                        browser_profile=browser_profile,
+                        strategy=strategy,
+                        cooldown_sec=max(0, int(cooldown_sec or 0)),
+                        http_status=http_status,
+                        latency_ms=max(0, int(latency_ms or 0)),
+                        error_class=error_class,
+                        error_text=(error_text[:1000] if error_text else None),
+                    )
+                )
             await s.commit()
         if trigger:
             self._append_blocked_pattern_jsonl(
@@ -431,7 +504,9 @@ class Database:
             logger.warning(
                 "blocked pattern write failed (marketplace=%s trigger=%s): "
                 "adaptive cooldown/circuit-breaker data may be incomplete",
-                marketplace, trigger, exc_info=True,
+                marketplace,
+                trigger,
+                exc_info=True,
             )
             return
         json_payload = {**payload, "recorded_at": now.isoformat()}
@@ -521,8 +596,7 @@ class Database:
         network_count = sum(1 for item in blocks if item.trigger == "network")
         browser_blocks = [item for item in blocks if item.source == "browser"]
         browser_failures = [
-            item for item in attempts
-            if item.source == "browser" and item.status not in {"ok", "skipped"}
+            item for item in attempts if item.source == "browser" and item.status not in {"ok", "skipped"}
         ]
         api_blocks = [item for item in blocks if item.source in {"api", "html"}]
 
@@ -567,15 +641,10 @@ class Database:
         }
 
         def build_reputation(field: str) -> dict:
-            keys = sorted({
-                str(getattr(item, field))
-                for item in attempts
-                if getattr(item, field)
-            } | {
-                str(getattr(item, field))
-                for item in blocks
-                if getattr(item, field)
-            })
+            keys = sorted(
+                {str(getattr(item, field)) for item in attempts if getattr(item, field)}
+                | {str(getattr(item, field)) for item in blocks if getattr(item, field)}
+            )
             reputation = {}
             for key in keys:
                 key_attempts = [item for item in attempts if str(getattr(item, field) or "") == key]
@@ -671,13 +740,9 @@ class Database:
 
         url_hash = url_to_hash(url) if url else None
         same_url = [event for event in recent if url_hash and event.url_hash == url_hash]
-        browser_blocks = [
-            event for event in recent
-            if event.source == "browser" and event.status == "blocked"
-        ]
+        browser_blocks = [event for event in recent if event.source == "browser" and event.status == "blocked"]
         browser_failures = [
-            event for event in attempts
-            if event.source == "browser" and event.status not in {"ok", "skipped"}
+            event for event in attempts if event.source == "browser" and event.status not in {"ok", "skipped"}
         ]
         network_failures = [event for event in recent if event.trigger == "network"]
 
@@ -885,12 +950,14 @@ class Database:
             price_changed = not last or last.price != new_price or last.availability_status != new_status
 
             if price_changed:
-                s.add(PriceHistory(
-                    product_id=product.id,
-                    price=new_price,
-                    availability_status=new_status,
-                    recorded_at=now,
-                ))
+                s.add(
+                    PriceHistory(
+                        product_id=product.id,
+                        price=new_price,
+                        availability_status=new_status,
+                        recorded_at=now,
+                    )
+                )
                 if last and not is_new:
                     logger.info(
                         f"Изменение [{product.name}]: "

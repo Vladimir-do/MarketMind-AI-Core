@@ -91,3 +91,6 @@ test-results/
 htmlcov/
 coverage.xml
 *.jsonl
+
+# Developer-only local Web asset build dependencies
+frontend/node_modules/

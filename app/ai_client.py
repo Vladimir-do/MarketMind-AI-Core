@@ -1,17 +1,27 @@
 import json
+import os
 import ssl
+from urllib.parse import quote
 
 import aiohttp
 
-from app.config import AI_PROVIDER, ANTHROPIC_API_KEY, GEMINI_API_KEY, GROK_API_KEY, GROQ_API_KEY, logger
-
-DEFAULT_SYSTEM_PROMPT = (
-    "Ты эксперт по анализу цен на маркетплейсах. "
-    "Отвечай кратко, по делу, на русском языке."
+from app.ai_recommendation.providers.models import DEFAULT_GEMINI_MODEL, DEFAULT_GROK_MODEL, DEFAULT_GROQ_MODEL
+from app.config import (
+    AI_PROVIDER,
+    ANTHROPIC_API_KEY,
+    GEMINI_API_KEY,
+    GROK_API_KEY,
+    GROQ_API_KEY,
+    ai_requests_enabled,
+    logger,
 )
+
+DEFAULT_SYSTEM_PROMPT = "Ты эксперт по анализу цен на маркетплейсах. Отвечай кратко, по делу, на русском языке."
 
 
 def ai_is_available() -> bool:
+    if not ai_requests_enabled():
+        return False
     provider = AI_PROVIDER.strip().lower()
     if provider == "claude":
         return bool(ANTHROPIC_API_KEY)
@@ -25,6 +35,8 @@ def ai_is_available() -> bool:
 
 
 def ai_missing_message() -> str:
+    if not ai_requests_enabled():
+        return "AI недоступен: задайте AI_ENABLED=1 для явного включения."
     provider = AI_PROVIDER.strip().lower()
     if provider == "claude":
         return "AI недоступен: добавьте ANTHROPIC_API_KEY в .env"
@@ -43,6 +55,8 @@ async def ask_ai(
     system: str = DEFAULT_SYSTEM_PROMPT,
     max_tokens: int = 800,
 ) -> str:
+    if not ai_requests_enabled():
+        return ai_missing_message()
     provider = AI_PROVIDER.strip().lower()
     if provider == "claude":
         return await _ask_claude(prompt, system=system, max_tokens=max_tokens)
@@ -67,20 +81,16 @@ async def ask_ai(
 async def _ask_claude(prompt: str, *, system: str, max_tokens: int) -> str:
     if not ANTHROPIC_API_KEY:
         return ai_missing_message()
-    try:
-        import anthropic
+    from app.ai_recommendation.providers.anthropic_provider import DEFAULT_ANTHROPIC_MODEL, AnthropicProvider
 
-        client = anthropic.AsyncAnthropic(api_key=ANTHROPIC_API_KEY)
-        response = await client.messages.create(
-            model="claude-3-5-sonnet-latest",
-            max_tokens=max_tokens,
-            system=system,
-            messages=[{"role": "user", "content": prompt}],
-        )
-        return response.content[0].text
-    except Exception as e:
-        logger.error("Claude API error: %r", e, exc_info=True)
-        return f"AI error: {type(e).__name__}: {e}" if str(e) else f"AI error: {type(e).__name__}"
+    provider = AnthropicProvider(
+        api_key=ANTHROPIC_API_KEY,
+        model=os.getenv("ANTHROPIC_MODEL", "").strip() or DEFAULT_ANTHROPIC_MODEL,
+    )
+    response = await provider.complete(prompt, system=system, max_tokens=max_tokens)
+    if response.ok:
+        return response.text
+    return f"AI error: {response.error_type}: {response.error_message}"
 
 
 async def _ask_grok(prompt: str, *, system: str, max_tokens: int) -> str:
@@ -92,7 +102,7 @@ async def _ask_grok(prompt: str, *, system: str, max_tokens: int) -> str:
             "Content-Type": "application/json",
         }
         payload = {
-            "model": "grok-3-mini",
+            "model": os.getenv("GROK_MODEL", "").strip() or DEFAULT_GROK_MODEL,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
@@ -127,7 +137,6 @@ async def _ask_grok(prompt: str, *, system: str, max_tokens: int) -> str:
 async def _ask_groq(prompt: str, *, system: str, max_tokens: int) -> str:
     if not GROQ_API_KEY:
         return ai_missing_message()
-    import os
     proxy_url = os.environ.get("HTTPS_PROXY") or os.environ.get("HTTP_PROXY") or None
     try:
         headers = {
@@ -135,7 +144,7 @@ async def _ask_groq(prompt: str, *, system: str, max_tokens: int) -> str:
             "Content-Type": "application/json",
         }
         payload = {
-            "model": os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b"),
+            "model": os.getenv("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
@@ -185,10 +194,8 @@ async def _ask_gemini(prompt: str, *, system: str, max_tokens: int) -> str:
             },
         }
         headers["x-goog-api-key"] = GEMINI_API_KEY
-        url = (
-            "https://generativelanguage.googleapis.com/v1beta/"
-            "models/gemini-2.0-flash:generateContent"
-        )
+        model = quote(os.getenv("GEMINI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL, safe="")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         async with aiohttp.ClientSession(headers=headers) as session:  # noqa: SIM117
             async with session.post(
                 url,

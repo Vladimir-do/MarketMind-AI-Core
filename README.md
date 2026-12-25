@@ -74,7 +74,8 @@ input -> intent -> planner -> skill registry -> execution -> telemetry -> recove
 | Task intent and planner | Prototype/usable | Tested, but still needs product polish |
 | Skill manifest graph and execution FSM | Prototype | Strong architecture foundation, not SaaS-ready by itself |
 | Recovery/self-healing playbooks | Usable process | Engineering workflow, not magic auto-repair |
-| SaaS/API/dashboard | Planned | Needs API, auth, billing, multi-user storage and UI |
+| Local Web UI and client workflows | Available / release candidate | FastAPI + Jinja2 + HTMX, projects, imports, approval, exports, backups |
+| Hosted multi-user SaaS | Planned | Needs authentication, billing, isolation and deployment |
 
 ## Repository Structure
 
@@ -155,29 +156,73 @@ Commercial packaging docs:
 
 ## Quick Start
 
-### 1. Configure
+### 1. Install and start the local Web UI
+
+Supported Python: 3.11 or 3.12. Run from the repository root.
+
+Linux:
 
 ```bash
-cp .env.example .env
-nano .env
+python3 scripts/install_local.py
+bash start_marketmind.sh
 ```
 
-Minimum required values:
+Select the Web interface in the launcher (default `http://127.0.0.1:8000/projects`).
+Alternatively run `bash start_marketmind.sh --web` directly.
 
-```text
-BOT_TOKEN=<telegram bot token>
-ADMIN_IDS=<your telegram id>
+Windows (PowerShell):
+
+```powershell
+py -3.12 scripts/install_local.py
+.\start_marketmind.bat
 ```
 
-AI features are optional and depend on the configured provider.
+Open `http://127.0.0.1:18080/projects`. The two launchers default to
+different ports for compatibility; `MARKETMIND_WEB_PORT` overrides either.
+No Telegram token or AI key is required for the local import/edit/export flow.
+The UI uses committed local HTMX, Tailwind CSS and Chart.js assets; Node.js is
+only needed by developers regenerating assets, not by operators.
+For browser-dependent marketplace parsing, separately run
+`python -m playwright install chromium` from the virtual environment.
 
-Runtime files are controlled by `MARKETMIND_DATA_DIR`. If it is not set, the
-app uses `app/data` when that directory is writable; otherwise it falls back to
-`/tmp/marketmind`. The same directory is used by default for SQLite, logs,
-reports, parser diagnostics, scrape JSONL logs and the persistent Ozon browser
-profile. Use `DATABASE_URL`, `LOG_FILE`, `REPORTS_DIR`, `PARSER_DEBUG_DIR`,
-`SCRAPE_ATTEMPTS_JSONL`, `BLOCK_PATTERNS_JSONL` or `OZON_PROFILE_DIR` only when
-you need to override one specific location.
+The installer requires Internet access to download Python dependencies, creates
+or reuses the supported project virtual environment, checks dependency
+consistency, and does not create or overwrite `.env` or change the database.
+For a source ZIP, extract into a new directory before installing. The CI
+`local-release` matrix produces the source ZIP, SHA-256 and exact resolved
+dependency list only after fresh installation and native launcher acceptance.
+See [local release instructions](docs/LOCAL_RELEASE_READINESS.md).
+
+### 2. Configure optional integrations
+
+Copy `.env.example` to `.env` only if you need external integrations.
+Telegram polling requires `BOT_TOKEN` and your explicit `ADMIN_IDS`.
+Cloud AI providers are optional; AI suggestions require operator approval.
+The configured AI paths are disabled by default. Set `AI_ENABLED=1` to opt in
+only when you intend to enable your configured provider (including after an upgrade).
+A key alone does not enable automatic AI requests.
+For Claude, set `AI_PROVIDER=claude`, `ANTHROPIC_API_KEY` and optionally
+`ANTHROPIC_MODEL`; both AI paths default to `claude-haiku-4-5-20251001`.
+The other built-in defaults are `grok-4.7`, `gemini-3.5-flash-lite` and
+`openai/gpt-oss-120b` (Groq), with `GROK_MODEL`, `GEMINI_MODEL` and
+`GROQ_MODEL` overrides. Provider availability, prices and limits vary; verify
+your account's access before making paid requests.
+
+Runtime data is separate from the repository's code: by default the launchers
+use `runtime/`; `MARKETMIND_HOME` selects a different root, with a nonempty
+legacy `MARKETMIND_DATA_DIR` taking precedence. The launchers now use the same
+runtime resolution as direct Python startup, including `.env` values. Before
+upgrading, back up working data and check the actual existing database path:
+older launcher versions could ignore settings in `.env`, so explicitly point
+`MARKETMIND_DATA_DIR` (or `MARKETMIND_HOME`) and `DATABASE_URL` to your existing
+installation if necessary. No data are automatically moved. The launchers create a SQLite backup before starting Web.
+Use `start_l1_demo.sh` or `start_l1_demo.bat` for the separate synthetic demo.
+
+Only bind to loopback; the local Web UI is not a multi-user authentication
+system. Stop other MarketMind processes before restoring a database and keep
+both the backup file and its SHA-256 manifest. The Web UI refuses restoration
+while other Web operations are active. Old backups without a manifest are
+accepted only after integrity and core-schema checks.
 
 Optional MCP product source can be enabled for protected marketplaces when a
 separate MCP server can fetch product snapshots:
@@ -193,14 +238,7 @@ The MCP tool should accept `url`, `marketplace` and `task` arguments and return
 MarketMind treats MCP as an alternative source after Ozon API blocks, not as an
 automatic publisher or approval bypass.
 
-### 2. Install
-
-```bash
-python3 -m pip install -r requirements.txt
-python3 -m playwright install chromium
-```
-
-### 3. Run
+### 3. Other CLI entrypoints
 
 ```bash
 # Telegram interface
@@ -219,35 +257,32 @@ python3 -m app.main --blocks 20
 python3 -m app.main --enrich input.xlsx --out output.xlsx --limit 50
 ```
 
-### 4. Test
+### 4. Rebuild local Web assets (developers only)
+
+The Node dependency versions are pinned by `frontend/package-lock.json`.
+From the repository root, run `npm ci --prefix frontend --ignore-scripts`
+and `npm run build --prefix frontend`. Commit the regenerated vendor assets
+and metadata together, not `node_modules/`. The third-party asset licenses
+are in `app/web/static/vendor/`.
+
+### 5. Test
 
 ```bash
-python3 -m pytest tests/ -v
+python -m pip install -r requirements-dev.txt
+python -m pytest tests/ -v
+python -m ruff check .
+python -m ruff format --check .
+python project_skills/validate_skills.py
 ```
 
 Local tests are designed to avoid real Telegram polling, live marketplace credentials and production tokens. Live marketplace smoke checks should be opt-in and run only against safe targets.
 
 ## Dependencies
 
-```
-aiogram==3.4.1              # Telegram bot
-sqlalchemy==2.0.28          # ORM database
-aiosqlite==0.19.0           # Async SQLite driver
-aiohttp==3.9.3              # HTTP client
-aiohttp-socks==0.8.4        # SOCKS proxy for aiohttp
-beautifulsoup4==4.12.3      # HTML parsing
-httpx>=0.27.0               # HTTP client (for AI API)
-lxml==5.1.0                 # Fast HTML parser
-python-dotenv==1.0.1        # .env loading
-tenacity==8.2.3             # Retry mechanism
-certifi>=2024.2.2           # SSL certificates
-playwright==1.42.0          # Browser automation
-anthropic>=0.25.0           # Claude API
-openpyxl>=3.1.0             # Excel export
-pandas>=2.0.0               # Data processing
-PyYAML>=6.0.0               # YAML card profiles
-fake-useragent>=2.2.0       # Random User-Agent
-```
+The maintained direct dependency versions and ranges are in [requirements.txt](requirements.txt).
+Development and CI requirements are in [requirements-dev.txt](requirements-dev.txt).
+Install from these files rather than duplicating versions in documentation.
+
 
 ## Main Telegram Workflows
 
@@ -307,7 +342,7 @@ Avoid this:
 
 ## Production Roadmap
 
-- FastAPI/API layer.
+- Further local Web/API workflow polish.
 - Multi-user auth and roles.
 - Postgres + migrations.
 - Queue/scheduler for batch jobs.
@@ -315,3 +350,9 @@ Avoid this:
 - Seller API validation for Ozon cards.
 - Safe live smoke checks and demo datasets.
 - Deployment packaging and product documentation.
+
+### Optional GNOME desktop proxy bypass
+
+The application does not modify desktop proxy settings by default. On POSIX GNOME only, an operator who explicitly accepts a temporary desktop-wide change may set `MARKETMIND_BYPASS_SYSTEM_PROXY=1`. The app holds a per-user lock and records the previous mode under `~/.marketmind-system-proxy/` before disabling the proxy. A later opted-in invocation attempts recovery if a previous run was interrupted. Check your desktop proxy manually if recovery reports a failure. Never enable this on a managed machine without permission.
+
+Ozon competitor references in draft spreadsheets are research-only; their photos and prices are not verified facts about the draft product. Former prices are left blank unless explicitly supplied.

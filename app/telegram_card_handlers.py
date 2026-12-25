@@ -5,23 +5,27 @@ from typing import TYPE_CHECKING
 
 from aiogram import Bot, types
 
-from app.config import PROXY
+from app.parsers.router import detect_marketplace, fetch_product_auto
 from app.telegram_card_tasks import (
     build_card_task_from_product as _build_card_task_from_product,
 )
 from app.telegram_card_tasks import (
     build_card_task_from_url as _build_card_task_from_url,
 )
-from app.telegram_marketplace_utils import _search_competitors_with_fallback
+from app.telegram_marketplace_utils import _search_competitors_with_fallback, build_competitor_search_status
 from app.telegram_url_utils import extract_supported_urls
-from app.worker import worker_add_urls
+from app.worker import _wait_marketplace_window
 
 if TYPE_CHECKING:
     from app.database import Database
 
 logger = logging.getLogger(__name__)
 
-MAX_BATCH_CARD_SOURCES = 300
+MAX_BATCH_CARD_SOURCES = 30
+
+
+async def _quiet_notify(_text: str) -> None:
+    return None
 
 
 def _split_batch_card_sources(text: str) -> list[str]:
@@ -60,7 +64,9 @@ def _build_card_task_from_product_data(product) -> str:
     if product.image_url:
         lines.append(product.image_url)
     lines.append(f"источник: {product.url}")
-    lines.append("задача: создать максимально привлекательную карточку товара с сильным SEO, выгодами и понятным описанием")
+    lines.append(
+        "задача: создать максимально привлекательную карточку товара с сильным SEO, выгодами и понятным описанием"
+    )
     return "\n".join(lines)
 
 
@@ -103,7 +109,7 @@ async def generate_ozon_card_files(
         try:
             search_query = build_ozon_card_search_query(base_draft)
             await message.answer(
-                f"🔎 Ищу конкурентов для карточки: <b>{search_query}</b>...",
+                build_competitor_search_status(search_query),
                 parse_mode="HTML",
             )
             competitors = await _search_competitors_with_fallback(search_query, max_per_site=8)
@@ -161,7 +167,9 @@ async def generate_ozon_batch_card_files(
     profile = get_active_profile(message.chat.id)
     sources = _split_batch_card_sources(text)
     if not sources:
-        return await message.answer("❌ Не нашёл товаров. Пришлите ссылки или текстовые ТЗ, по одному товару на строку.")
+        return await message.answer(
+            "❌ Не нашёл товаров. Пришлите ссылки или текстовые ТЗ, по одному товару на строку."
+        )
     if len(sources) > MAX_BATCH_CARD_SOURCES:
         return await message.answer(
             f"⚠️ За один прогон беру до {MAX_BATCH_CARD_SOURCES} товаров. "
@@ -171,20 +179,14 @@ async def generate_ozon_batch_card_files(
         return await message.answer("⚠️ Парсер занят. Подождите.")
 
     await parser_lock.acquire()
-    await message.answer(
-        f"🍵 Принял товаров: <b>{len(sources)}</b>. Собираю пакет карточек в тихом режиме, можно идти пить чай.",
-        parse_mode="HTML",
-    )
     items = []
     try:
-        url_sources = [source for source in sources if extract_supported_urls(source)]
-        if url_sources:
-            async def quiet_notify(_text: str):
-                return None
-
-            await worker_add_urls(db, url_sources, quiet_notify, proxy=PROXY if PROXY else None)
-
-        for source in sources:
+        await message.answer(
+            f"🍵 Принял товаров: <b>{len(sources)}</b>. Собираю пакет карточек. "
+            "Яндекс Маркет проверяется для первых трёх позиций.",
+            parse_mode="HTML",
+        )
+        for index, source in enumerate(sources, start=1):
             try:
                 task = source
                 fallback_message = ""
@@ -192,8 +194,20 @@ async def generate_ozon_batch_card_files(
                 if source_urls:
                     product = await db.get_product_by_hash(url_to_hash(source_urls[0]))
                     if not product:
-                        task = _build_card_task_from_url(source_urls[0])
-                        fallback_message = "Данные восстановлены из URL, проверить вручную"
+                        try:
+                            marketplace = detect_marketplace(source_urls[0])
+                            if marketplace in {"wildberries", "ozon", "yandex_market"}:
+                                await _wait_marketplace_window(marketplace, _quiet_notify)
+                            parsed = await fetch_product_auto(source_urls[0])
+                        except Exception:
+                            logger.warning("Batch card source fetch failed for %s", source_urls[0], exc_info=True)
+                            parsed = None
+                        if parsed:
+                            task = _build_card_task_from_product_data(parsed)
+                            fallback_message = ""
+                        else:
+                            task = _build_card_task_from_url(source_urls[0])
+                            fallback_message = "Данные восстановлены из URL, проверить вручную"
                     else:
                         last_price = await db.get_last_price(product.id)
                         task = _build_card_task_from_product(product, last_price.price if last_price else None)
@@ -205,6 +219,7 @@ async def generate_ozon_batch_card_files(
                     competitors = await _search_competitors_with_fallback(
                         build_ozon_card_search_query(base_draft),
                         max_per_site=8,
+                        exclude_marketplaces=() if index <= 3 else ("yandex_market",),
                     )
                 except Exception as e:
                     logger.warning(f"batch competitor search failed for {base_draft.name[:80]}: {e}")
@@ -231,9 +246,17 @@ async def generate_ozon_batch_card_files(
             except Exception as e:
                 logger.exception("Ошибка пакетной генерации карточки")
                 items.append(OzonCardBatchItem(None, source, "error", str(e)[:300]))
+            if index % 5 == 0:
+                await message.answer(f"Прогресс пакетной генерации: {index}/{len(sources)}")
     finally:
         parser_lock.release()
 
+    ready = sum(item.status == "ready" for item in items)
+    review = sum(item.status == "needs_review" for item in items)
+    errors = sum(item.status == "error" for item in items)
+    await message.answer(
+        f"Пакет завершён. Обработано: {len(items)}; готово: {ready}; на проверку: {review}; ошибок: {errors}."
+    )
     xlsx = export_ozon_cards_batch_xlsx(items)
     json_buf = export_ozon_cards_batch_json(items)
     await message.answer(format_ozon_batch_preview(items), parse_mode="HTML")

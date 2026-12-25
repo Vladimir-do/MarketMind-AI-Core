@@ -34,3 +34,5 @@ test-results/
 runtime/
 app/data/
 graphify-out/cache/
+
+frontend/node_modules/

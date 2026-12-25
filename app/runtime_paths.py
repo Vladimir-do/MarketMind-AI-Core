@@ -6,9 +6,13 @@ import os
 import shutil
 import sqlite3
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from app.config import DATABASE_URL, MARKETMIND_WORKSPACE_DIR, PROJECT_ROOT, RUNTIME_DATA_DIR
 from app.stack_status import database_backend, readiness_checks, runtime_stack
@@ -95,6 +99,20 @@ def is_tmp_path(path: Path) -> bool:
         return False
 
 
+def _masked_database_url(database_url: str) -> str:
+    """Expose connection location, never credentials or arbitrary query values."""
+    try:
+        parsed = make_url(database_url)
+        masked = parsed.set(
+            username="***" if parsed.username is not None else None,
+            password="***" if parsed.password is not None else None,
+            query={},
+        )
+        return masked.render_as_string(hide_password=True)
+    except (ArgumentError, TypeError, ValueError):
+        return "configured" if database_url else "not configured"
+
+
 async def system_status(db: Database) -> dict:
     layout = runtime_layout()
     db_path = sqlite_database_path()
@@ -104,23 +122,24 @@ async def system_status(db: Database) -> dict:
     backups = list_backups(layout.backups_dir)
     warnings = []
     if is_tmp_path(layout.home) or is_tmp_path(workspace_path) or (db_path is not None and is_tmp_path(db_path)):
-        warnings.append("Рабочие данные находятся во временном каталоге /tmp.")
+        warnings.append("Рабочие данные находятся во временном каталоге системы.")
     if disk.free < int(os.getenv("MARKETMIND_LOW_SPACE_BYTES", str(LOW_SPACE_BYTES))):
         warnings.append("Осталось мало свободного места.")
+    schema_version = read_schema_version(db_path)
     return {
         "mode": runtime_banner(),
         "database_backend": database_backend(),
-        "database_path": str(db_path) if db_path else DATABASE_URL,
+        "database_path": str(db_path) if db_path else _masked_database_url(DATABASE_URL),
         "workspace_path": str(workspace_path),
         "runtime_home": str(layout.home),
         "free_space_bytes": disk.free,
         "free_space_human": human_bytes(disk.free),
         "last_backup": backups[0] if backups else None,
-        "schema_version": read_schema_version(db_path),
+        "schema_version": schema_version,
         "project_count": project_counts["total"],
         "active_project_count": project_counts["active"],
         "stack": runtime_stack(),
-        "readiness": readiness_checks(schema_version=read_schema_version(db_path)),
+        "readiness": readiness_checks(schema_version=schema_version),
         "warnings": warnings,
     }
 
@@ -129,7 +148,7 @@ def read_schema_version(db_path: Path | None) -> str:
     if db_path is None or not db_path.exists():
         return "not initialized"
     try:
-        with sqlite3.connect(db_path) as conn:
+        with closing(sqlite3.connect(db_path)) as conn:
             row = conn.execute("SELECT version_num FROM alembic_version ORDER BY version_num LIMIT 1").fetchone()
             return str(row[0]) if row else "create_all"
     except sqlite3.Error:

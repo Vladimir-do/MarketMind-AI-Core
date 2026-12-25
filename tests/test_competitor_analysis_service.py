@@ -21,6 +21,10 @@ class CompetitorAnalysisServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.products.schema import UnifiedProduct
         from app.projects.service import ProjectService
 
+        self.ozon_api = AsyncMock(return_value=None)
+        patcher = patch("app.parsers.ozon.OzonParser._fetch_api_data", self.ozon_api)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.db = Database()
         await self.db.init()
         self.store = CompetitorSnapshotStore(self.db)
@@ -61,16 +65,30 @@ class CompetitorAnalysisServiceTests(unittest.IsolatedAsyncioTestCase):
         from app.parsers.base import ProductData
 
         return ProductData(
-            name=name, price=1000, old_price=None, discount_pct=None, availability="in_stock",
-            url=url, image_url=None, rating=4.7, reviews_count=100, marketplace="wildberries",
+            name=name,
+            price=1000,
+            old_price=None,
+            discount_pct=None,
+            availability="in_stock",
+            url=url,
+            image_url=None,
+            rating=4.7,
+            reviews_count=100,
+            marketplace="wildberries",
         )
 
     def _ozon_product(self, name):
         from app.parsers.base import ProductData
 
         return ProductData(
-            name=name, price=1100, old_price=None, discount_pct=None, availability="in_stock",
-            url="https://ozon.ru/product/1", image_url=None, marketplace="ozon",
+            name=name,
+            price=1100,
+            old_price=None,
+            discount_pct=None,
+            availability="in_stock",
+            url="https://ozon.ru/product/1",
+            image_url=None,
+            marketplace="ozon",
         )
 
     async def test_refresh_saves_batch_across_marketplaces(self):
@@ -78,18 +96,23 @@ class CompetitorAnalysisServiceTests(unittest.IsolatedAsyncioTestCase):
 
         search_results = {
             "wildberries": [
-                self._wb_product("Термокружка WB конкурент", "https://www.wildberries.ru/catalog/111222333/detail.aspx"),
+                self._wb_product(
+                    "Термокружка WB конкурент", "https://www.wildberries.ru/catalog/111222333/detail.aspx"
+                ),
             ],
             "ozon": [self._ozon_product("Термокружка Ozon конкурент")],
         }
 
-        with patch(
-            "app.competitor_analysis.service.search_all_marketplaces",
-            new=AsyncMock(return_value=search_results),
-        ) as mock_search, patch(
-            "app.competitor_analysis.service.WildberriesParser._fetch_reviews",
-            new=AsyncMock(return_value=["Отличный товар", "Держит тепло весь день"]),
-        ) as mock_reviews:
+        with (
+            patch(
+                "app.competitor_analysis.service.search_all_marketplaces",
+                new=AsyncMock(return_value=search_results),
+            ) as mock_search,
+            patch(
+                "app.competitor_analysis.service.WildberriesParser._fetch_reviews",
+                new=AsyncMock(return_value=["Отличный товар", "Держит тепло весь день"]),
+            ) as mock_reviews,
+        ):
             service = CompetitorAnalysisService(self.db)
             batch_id, records = await service.refresh_competitors(self.project.project_id, self.product_id)
 
@@ -107,9 +130,7 @@ class CompetitorAnalysisServiceTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual({r.batch_id for r in latest}, {batch_id})
         wb_record = next(r for r in latest if r.marketplace == "wildberries")
-        self.assertEqual(
-            self.store.reviews_of(wb_record), ["Отличный товар", "Держит тепло весь день"]
-        )
+        self.assertEqual(self.store.reviews_of(wb_record), ["Отличный товар", "Держит тепло весь день"])
         ozon_record = next(r for r in latest if r.marketplace == "ozon")
         self.assertEqual(self.store.reviews_of(ozon_record), [])
 
@@ -122,28 +143,62 @@ class CompetitorAnalysisServiceTests(unittest.IsolatedAsyncioTestCase):
         ]
         search_results = {"wildberries": wb_products, "ozon": []}
 
-        with patch(
-            "app.competitor_analysis.service.search_all_marketplaces",
-            new=AsyncMock(return_value=search_results),
-        ), patch(
-            "app.competitor_analysis.service.WildberriesParser._fetch_reviews",
-            new=AsyncMock(return_value=["отзыв"]),
-        ) as mock_reviews:
+        with (
+            patch(
+                "app.competitor_analysis.service.search_all_marketplaces",
+                new=AsyncMock(return_value=search_results),
+            ),
+            patch(
+                "app.competitor_analysis.service.WildberriesParser._fetch_reviews",
+                new=AsyncMock(return_value=["отзыв"]),
+            ) as mock_reviews,
+        ):
             service = CompetitorAnalysisService(self.db)
             await service.refresh_competitors(self.project.project_id, self.product_id)
 
         self.assertEqual(mock_reviews.await_count, 3)  # _MAX_WB_REVIEWS_FETCHED
 
+    async def test_ozon_review_enrichment_is_bounded_and_preserves_original_fields(self):
+        from app.competitor_analysis.service import CompetitorAnalysisService
+
+        products = [self._ozon_product(f"Термокружка Ozon {i}") for i in range(3)]
+        self.ozon_api.return_value = {"rating": 4.8, "reviews_count": 153, "reviews": ["Good"]}
+        with patch(
+            "app.competitor_analysis.service.search_all_marketplaces",
+            new=AsyncMock(return_value={"ozon": products}),
+        ):
+            _, records = await CompetitorAnalysisService(self.db).refresh_competitors(
+                self.project.project_id, self.product_id
+            )
+        self.assertEqual(self.ozon_api.await_count, 2)
+        self.assertEqual(records[0].rating, 4.8)
+        self.assertEqual(records[0].reviews_count, 153)
+        self.assertEqual(self.store.reviews_of(records[0]), ["Good"])
+        self.assertIsNone(records[2].rating)
+        self.assertEqual(records[0].price, 1100)
+
+    async def test_ozon_review_enrichment_rejects_non_product_url(self):
+        from dataclasses import replace
+
+        from app.competitor_analysis.service import CompetitorAnalysisService
+
+        products = [replace(self._ozon_product("Термокружка"), url="https://ozon.ru.evil.test/product/1")]
+        await CompetitorAnalysisService._attach_ozon_review_signals(products, limit=2)
+        self.ozon_api.assert_not_awaited()
+
     async def test_no_wb_results_skips_review_fetch(self):
         from app.competitor_analysis.service import CompetitorAnalysisService
 
-        with patch(
-            "app.competitor_analysis.service.search_all_marketplaces",
-            new=AsyncMock(return_value={"wildberries": [], "ozon": [self._ozon_product("Термокружка X")]}),
-        ), patch(
-            "app.competitor_analysis.service.WildberriesParser._fetch_reviews",
-            new=AsyncMock(return_value=["отзыв"]),
-        ) as mock_reviews:
+        with (
+            patch(
+                "app.competitor_analysis.service.search_all_marketplaces",
+                new=AsyncMock(return_value={"wildberries": [], "ozon": [self._ozon_product("Термокружка X")]}),
+            ),
+            patch(
+                "app.competitor_analysis.service.WildberriesParser._fetch_reviews",
+                new=AsyncMock(return_value=["отзыв"]),
+            ) as mock_reviews,
+        ):
             service = CompetitorAnalysisService(self.db)
             _, records = await service.refresh_competitors(self.project.project_id, self.product_id)
 
@@ -166,12 +221,15 @@ class CompetitorAnalysisServiceTests(unittest.IsolatedAsyncioTestCase):
             "Термокружка Stanley Classic 470 мл", "https://www.wildberries.ru/catalog/222333444/detail.aspx"
         )
 
-        with patch(
-            "app.competitor_analysis.service.search_all_marketplaces",
-            new=AsyncMock(return_value={"wildberries": [relevant], "ozon": [irrelevant]}),
-        ), patch(
-            "app.competitor_analysis.service.WildberriesParser._fetch_reviews",
-            new=AsyncMock(return_value=[]),
+        with (
+            patch(
+                "app.competitor_analysis.service.search_all_marketplaces",
+                new=AsyncMock(return_value={"wildberries": [relevant], "ozon": [irrelevant]}),
+            ),
+            patch(
+                "app.competitor_analysis.service.WildberriesParser._fetch_reviews",
+                new=AsyncMock(return_value=[]),
+            ),
         ):
             service = CompetitorAnalysisService(self.db)
             _, records = await service.refresh_competitors(self.project.project_id, self.product_id)

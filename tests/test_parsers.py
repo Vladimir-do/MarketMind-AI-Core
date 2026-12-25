@@ -12,6 +12,8 @@ from app.parsers.wildberries import (
     WildberriesParser,
     _build_wb_image_url,
     _extract_wb_id,
+    _extract_wb_products,
+    _extract_wbbasket_prices,
     _get_basket_host,
     _wbbasket_candidates,
 )
@@ -72,6 +74,43 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(data.brand, "Example")
         self.assertEqual(data.marketplace, "yandex_market")
 
+    def test_yandex_market_extracts_explicit_reviews_and_seller(self):
+        html = """
+        <script type="application/ld+json">
+        {
+          "@type": "Product",
+          "name": "Кофемолка",
+          "review": [
+            {"@type": "Review", "reviewBody": "Мелет быстро и равномерно."},
+            {"@type": "Review", "reviewBody": "   Мелет быстро и равномерно.  "},
+            {"@type": "Review", "reviewBody": "Шумновата ночью."},
+            {"@type": "Review", "reviewBody": ""}
+          ],
+          "offers": {
+            "@type": "Offer",
+            "price": "2500",
+            "seller": {"@type": "Organization", "name": "Магазин Пример"}
+          }
+        }
+        </script>
+        """
+        data = parse_yandex_market_html(html, "https://market.yandex.ru/product--coffee/123")
+        self.assertIsNotNone(data)
+        self.assertEqual(data.seller_name, "Магазин Пример")
+        self.assertEqual(data.reviews, ["Мелет быстро и равномерно.", "Шумновата ночью."])
+        self.assertEqual(data.availability, "unknown")
+
+    def test_yandex_market_does_not_invent_stock_or_accept_invalid_rating(self):
+        html = """
+        <script type="application/ld+json">
+        {"@type":"Product", "name":"Товар", "aggregateRating":{"ratingValue":"8.9"}}
+        </script>
+        """
+        data = parse_yandex_market_html(html, "https://market.yandex.ru/product--item/123")
+        self.assertIsNotNone(data)
+        self.assertIsNone(data.rating)
+        self.assertEqual(data.availability, "unknown")
+
     def test_yandex_market_attempt_recorder_gets_normalized_fields(self):
         attempts = []
 
@@ -95,6 +134,108 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(attempts[0]["status"], "blocked")
         self.assertEqual(attempts[0]["http_status"], 403)
         self.assertEqual(attempts[0]["latency_ms"], 42)
+
+    def test_yandex_market_retries_transient_5xx_then_succeeds(self):
+        html = "<html><body><h1>Тестовый товар</h1></body></html>"
+        statuses = [503, 200]
+        session_count = 0
+        redirect_flags = []
+
+        class FakeResponse:
+            def __init__(self, status):
+                self.status = status
+                self.content = self
+                self.charset = "utf-8"
+
+            async def iter_chunked(self, size):
+                yield html.encode()
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            async def text(self, errors="strict"):
+                return html
+
+        class FakeSession:
+            def __init__(self, **kwargs):
+                nonlocal session_count
+                session_count += 1
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            def get(self, url, timeout=None, allow_redirects=True):
+                redirect_flags.append(allow_redirects)
+                return FakeResponse(statuses.pop(0))
+
+        parser = YandexMarketParser()
+        with (
+            patch("app.parsers.yandex_market.aiohttp.ClientSession", side_effect=FakeSession),
+            patch("app.parsers.yandex_market.asyncio.sleep", new_callable=AsyncMock) as sleep,
+        ):
+            data = asyncio.run(parser.fetch_product("https://market.yandex.ru/product--test/1"))
+
+        self.assertIsNotNone(data)
+        self.assertEqual(data.name, "Тестовый товар")
+        self.assertEqual(session_count, 2)
+        self.assertEqual(redirect_flags, [False, False])
+        sleep.assert_awaited_once_with(1.0)
+
+    def test_yandex_market_does_not_retry_rate_limit(self):
+        session_count = 0
+        redirect_flags = []
+
+        class FakeResponse:
+            status = 429
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            async def text(self, errors="strict"):
+                return "rate limited"
+
+        class FakeSession:
+            def __init__(self, **kwargs):
+                nonlocal session_count
+                session_count += 1
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            def get(self, url, timeout=None, allow_redirects=True):
+                redirect_flags.append(allow_redirects)
+                return FakeResponse()
+
+        attempts = []
+
+        async def recorder(**kwargs):
+            attempts.append(kwargs)
+
+        parser = YandexMarketParser(attempt_recorder=recorder)
+        with (
+            patch("app.parsers.yandex_market.aiohttp.ClientSession", side_effect=FakeSession),
+            patch("app.parsers.yandex_market.asyncio.sleep", new_callable=AsyncMock) as sleep,
+        ):
+            data = asyncio.run(parser.fetch_product("https://market.yandex.ru/product--test/1"))
+
+        self.assertIsNone(data)
+        self.assertEqual(session_count, 1)
+        self.assertEqual(redirect_flags, [False])
+        sleep.assert_not_awaited()
+        self.assertEqual(attempts[0]["status"], "blocked")
+        self.assertEqual(attempts[0]["http_status"], 429)
 
     def test_cache_html_service_title_is_ignored(self):
         html = "<html><head><title>Google Search</title></head><body></body></html>"
@@ -135,6 +276,41 @@ class ParserTests(unittest.TestCase):
         self.assertTrue(WildberriesParser.can_handle("https://www.wb.ru/catalog/311895731?targetUrl=XS"))
         self.assertFalse(WildberriesParser.can_handle("https://www.wildberries.ru/"))
         self.assertFalse(WildberriesParser.can_handle("https://www.wildberries.ru/catalog/"))
+
+    def test_wb_v4_products_top_level_response(self):
+        products = [{"id": 311895731, "name": "Headphones"}]
+        self.assertEqual(_extract_wb_products({"products": products}), products)
+
+    def test_wb_legacy_nested_products_response_remains_supported(self):
+        products = [{"id": 311895731, "name": "Headphones"}]
+        self.assertEqual(_extract_wb_products({"data": {"products": products}}), products)
+
+    def test_wb_products_rejects_malformed_payload(self):
+        self.assertEqual(_extract_wb_products(None), [])
+        self.assertEqual(_extract_wb_products({"products": "not-a-list"}), [])
+
+    def test_wbbasket_price_skips_sizes_without_price(self):
+        price, old_price = _extract_wbbasket_prices(
+            [
+                {"name": "size without price"},
+                {"price": None},
+                {"price": {"total": 0, "basic": 10000}},
+                {"price": {"total": 129900, "basic": 199900}},
+            ]
+        )
+
+        self.assertEqual(price, 1299)
+        self.assertEqual(old_price, 1999)
+
+    def test_wbbasket_price_handles_malformed_sizes_and_equal_old_price(self):
+        self.assertEqual(
+            _extract_wbbasket_prices([None, "invalid", {"price": []}]),
+            (None, None),
+        )
+        self.assertEqual(
+            _extract_wbbasket_prices([{"price": {"total": 129900, "basic": 129900}}]),
+            (1299, None),
+        )
 
     def test_wildberries_parse_product(self):
         raw = {
@@ -195,6 +371,7 @@ class ParserTests(unittest.TestCase):
 
             async def text(self):
                 import json
+
                 return json.dumps(payload, ensure_ascii=False)
 
         class FakeSession:
@@ -242,17 +419,19 @@ class ParserTests(unittest.TestCase):
             async def text(self):
                 import json
 
-                return json.dumps({
-                    "data": {
-                        "products": [
-                            {
-                                "id": 123456789,
-                                "name": "Органайзер для проводов",
-                                "sizes": [{"price": {"product": 50000}}],
-                            }
-                        ]
+                return json.dumps(
+                    {
+                        "data": {
+                            "products": [
+                                {
+                                    "id": 123456789,
+                                    "name": "Органайзер для проводов",
+                                    "sizes": [{"price": {"product": 50000}}],
+                                }
+                            ]
+                        }
                     }
-                })
+                )
 
         class FakeSession:
             def __init__(self, *args, **kwargs):
@@ -368,7 +547,7 @@ class ParserTests(unittest.TestCase):
         self.assertIsNotNone(data)
         self.assertEqual(data["name"], "Car Phone Holder")
         self.assertEqual(data["price"], 1299)
-        self.assertEqual(data["availability"], "in_stock")
+        self.assertEqual(data["availability"], "unknown")
         self.assertEqual(data["image_url"], "https://cdn.example/img.webp")
 
     def test_ozon_html_parser_accepts_lazy_and_protocol_relative_images(self):
@@ -431,8 +610,66 @@ class ParserTests(unittest.TestCase):
         self.assertIsNotNone(data)
         self.assertEqual(data["name"], "Car Phone Holder")
         self.assertEqual(data["price"], 1299)
-        self.assertEqual(data["availability"], "in_stock")
+        self.assertEqual(data["availability"], "unknown")
         self.assertEqual(data["image_url"], "https://cdn.example/img.webp")
+
+    def test_ozon_api_review_signals_are_scoped_to_product_widgets(self):
+        payload = {
+            "widgetStates": {
+                "webProductHeading": '{"title": "Product example"}',
+                "webReviewSummary-1": {
+                    "aggregateRating": {"ratingValue": "4.8", "reviewCount": "153"},
+                    "reviews": [{"text": "Good"}, {"text": "Good"}, {"text": "Second"}],
+                },
+                "recommendations": {"aggregateRating": {"ratingValue": 1, "reviewCount": 999}},
+                "webSellerReviews": {"reviews": [{"text": "Wrong product"}]},
+            }
+        }
+        data = parse_ozon_api_json(payload, "https://www.ozon.ru/product/test")
+        self.assertEqual(data["rating"], 4.8)
+        self.assertEqual(data["reviews_count"], 153)
+        self.assertEqual(data["reviews"], ["Good", "Second"])
+        del payload["widgetStates"]["webReviewSummary-1"]
+        data = parse_ozon_api_json(payload, "https://www.ozon.ru/product/test")
+        self.assertIsNone(data["rating"])
+        self.assertIsNone(data["reviews_count"])
+        self.assertEqual(data["reviews"], [])
+
+    def test_ozon_api_stock_only_from_product_widget(self):
+        payload = {
+            "widgetStates": {
+                "webProductHeading": '{"title": "Product example"}',
+                "webPrice": '{"price": "1299 ₽"}',
+                "recommendations": '{"title": "Нет в наличии"}',
+                "webAddToCart": '{"text": "В корзину"}',
+            }
+        }
+        self.assertEqual(parse_ozon_api_json(payload, "https://www.ozon.ru/product/test")["availability"], "in_stock")
+        payload["widgetStates"]["webOutOfStock"] = '{"text": "Сообщить о поступлении"}'
+        self.assertEqual(
+            parse_ozon_api_json(payload, "https://www.ozon.ru/product/test")["availability"], "out_of_stock"
+        )
+
+    def test_wb_missing_stock_does_not_invent_availability_or_seller(self):
+        parser = WildberriesParser()
+        payload = {"name": "Product example", "brand": "Brand", "sizes": [None, {"price": {"product": 129900}}]}
+        data = parser._parse_product(
+            payload, "https://www.wildberries.ru/catalog/123456789/detail.aspx", 123456789, None
+        )
+        self.assertEqual(data.price, 1299)
+        self.assertEqual(data.availability, "unknown")
+        self.assertIsNone(data.seller_name)
+        payload["sizes"][1]["stocks"] = [{"qty": 0}]
+        self.assertEqual(
+            parser._parse_product(
+                payload, "https://www.wildberries.ru/catalog/123456789/detail.aspx", 123456789, None
+            ).availability,
+            "out_of_stock",
+        )
+        self.assertEqual(
+            parser._parse_cloud_payload({"name": "Test", "price": 100}, "https://example.com", 1).availability,
+            "unknown",
+        )
 
     def test_mcp_product_payload_normalizer(self):
         data = normalize_mcp_product_payload(
@@ -504,6 +741,20 @@ class OzonUpdaterTests(unittest.IsolatedAsyncioTestCase):
         google_cache.assert_not_awaited()
         yandex_cache.assert_not_awaited()
 
+    async def test_ozon_direct_search_price_is_not_stock_evidence(self):
+        with patch(
+            "app.searcher.search_ozon",
+            AsyncMock(return_value=[{"name": "Product", "price": 1000, "url": "https://ozon.ru/product/1"}]),
+        ):
+            products = await OzonParser().search("Product")
+        self.assertEqual(products[0].availability, "unknown")
+
+    async def test_ozon_direct_fetch_rejects_untrusted_host(self):
+        parser = OzonParser()
+        with patch.object(parser, "_fetch_api_data", AsyncMock()) as fetch:
+            self.assertIsNone(await parser.fetch_product("https://ozon.ru.evil.test/product/1"))
+        fetch.assert_not_awaited()
+
     async def test_ozon_parser_can_skip_browser_after_api_block(self):
         class FakeOzonParser(OzonParser):
             def __init__(self):
@@ -542,13 +793,15 @@ class OzonUpdaterTests(unittest.IsolatedAsyncioTestCase):
             patch.dict("os.environ", {"OZON_SKIP_BROWSER_AFTER_API_BLOCK": "1"}, clear=True),
             patch(
                 "app.parsers.ozon.fetch_from_alt_sources",
-                AsyncMock(return_value={
-                    "name": "MCP Product",
-                    "price": 1299,
-                    "availability": "in_stock",
-                    "image_url": "https://cdn.example/image.webp",
-                    "brand": "MCPBrand",
-                }),
+                AsyncMock(
+                    return_value={
+                        "name": "MCP Product",
+                        "price": 1299,
+                        "availability": "in_stock",
+                        "image_url": "https://cdn.example/image.webp",
+                        "brand": "MCPBrand",
+                    }
+                ),
             ),
         ):
             data = await parser.fetch_product("https://www.ozon.ru/product/test")
@@ -664,12 +917,14 @@ class OzonUpdaterTests(unittest.IsolatedAsyncioTestCase):
             patch.dict("os.environ", {"OZON_SKIP_BROWSER_AFTER_API_BLOCK": "1"}, clear=True),
             patch(
                 "app.updater.fetch_from_alt_sources",
-                AsyncMock(return_value={
-                    "name": "MCP Product",
-                    "price": 1299,
-                    "availability": "in_stock",
-                    "image_url": "https://cdn.example/image.webp",
-                }),
+                AsyncMock(
+                    return_value={
+                        "name": "MCP Product",
+                        "price": 1299,
+                        "availability": "in_stock",
+                        "image_url": "https://cdn.example/image.webp",
+                    }
+                ),
             ),
         ):
             data = await updater.process_url("https://www.ozon.ru/product/test")
@@ -712,12 +967,14 @@ class OzonUpdaterTests(unittest.IsolatedAsyncioTestCase):
         updater = FakeUpdater()
         with patch(
             "app.updater.fetch_from_alt_sources",
-            AsyncMock(return_value={
-                "name": "MCP Product",
-                "price": 1299,
-                "availability": "in_stock",
-                "image_url": "https://cdn.example/image.webp",
-            }),
+            AsyncMock(
+                return_value={
+                    "name": "MCP Product",
+                    "price": 1299,
+                    "availability": "in_stock",
+                    "image_url": "https://cdn.example/image.webp",
+                }
+            ),
         ):
             data = await updater.process_url("https://www.ozon.ru/product/test")
 
@@ -826,12 +1083,14 @@ class OzonUpdaterTests(unittest.IsolatedAsyncioTestCase):
         updater = FakeUpdater()
         with patch(
             "app.updater.fetch_from_alt_sources",
-            AsyncMock(return_value={
-                "name": "MCP Product",
-                "price": 1299,
-                "availability": "in_stock",
-                "image_url": "https://cdn.example/image.webp",
-            }),
+            AsyncMock(
+                return_value={
+                    "name": "MCP Product",
+                    "price": 1299,
+                    "availability": "in_stock",
+                    "image_url": "https://cdn.example/image.webp",
+                }
+            ),
         ):
             data = await updater.process_url("https://www.ozon.ru/product/test")
 
@@ -899,6 +1158,7 @@ class OzonUpdaterTests(unittest.IsolatedAsyncioTestCase):
         remaining products instead of letting the whole run silently drop
         to 0 updated."""
         callbacks = []
+        added_history = []
         product_failing = SimpleNamespace(
             id=1,
             name="Crashes during fetch",
@@ -918,7 +1178,7 @@ class OzonUpdaterTests(unittest.IsolatedAsyncioTestCase):
                 return None
 
             def add(self, row):
-                pass
+                added_history.append(row)
 
             async def commit(self):
                 return None
@@ -958,3 +1218,5 @@ class OzonUpdaterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(changes), 1)
         self.assertEqual(changes[0]["name"], "Works fine")
         self.assertTrue(any("Works fine" in text for text in callbacks))
+        self.assertEqual(added_history, [])
+        self.assertTrue(any("Ошибка при обновлении" in text for text in callbacks))
